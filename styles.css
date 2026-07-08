@@ -36,11 +36,12 @@
     padding-bottom: var(--size-4-8);
 }
 
-.cj-note + .cj-note .cj-heading::before {
+.cj-note + .cj-note::before {
     content: "";
     display: block;
     height: 1px;
-    margin-bottom: var(--size-4-8);
+    max-width: var(--file-line-width);
+    margin: 0 auto var(--size-4-8) auto;
     background-color: var(--background-modifier-border);
 }
 
@@ -120,13 +121,14 @@
 
 .cj-embed .workspace-leaf {
     all: unset;
+    display: block;
+    width: 100%;
 }
 
-.cj-embed .workspace-leaf,
+/* The detached split is just a logical shell; its leaf element is lifted
+   out into the slot after mounting. */
 .cj-embed .workspace-split {
-    display: block;
-    height: 100%;
-    width: 100%;
+    display: none;
 }
 
 .cj-embed .view-header {

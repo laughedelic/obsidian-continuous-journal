@@ -88,27 +88,42 @@ export class EmbeddedEditor {
         const leaf = ws.createLeafInParent(split, 0);
         internalsOf(leaf).parentLeaf = this.hostLeaf;
         this.leaf = leaf;
-        this.containerEl = split.containerEl;
-
-        // Clicking into the editor must make its leaf active so commands and
-        // keyboard shortcuts target it (routed to the host leaf by the
-        // setActiveLeaf patch below).
-        split.containerEl.addEventListener("mousedown", () => {
-            if (this.leaf) ws.setActiveLeaf(this.leaf, { focus: false });
-        });
 
         await leaf.openFile(file, {
             active: false,
             state: { mode: "source" },
         });
+        // Obsidian 1.7+ defers loading views in background leaves — without
+        // this the section stays a blank placeholder.
+        if (leaf.isDeferred) await leaf.loadIfDeferred();
+
+        // Lift the leaf's element out of the split shell (which stays hidden
+        // in the slot) so the editor sizes to its content — the same move
+        // Hover Editor makes when showing a popover.
+        const leafEl = internalsOf(leaf).containerEl;
+        slotEl.appendChild(leafEl);
+        this.containerEl = leafEl;
+
+        // Clicking into the editor must make its leaf active so commands and
+        // keyboard shortcuts target it (routed to the host leaf by the
+        // setActiveLeaf patch below).
+        leafEl.addEventListener("mousedown", () => {
+            if (this.leaf) ws.setActiveLeaf(this.leaf, { focus: false });
+        });
+
         // Pinned leaves never navigate in place: links clicked inside an
         // embedded note open in a regular tab instead of hijacking the
         // timeline section.
         leaf.setPinned(true);
+        // Let listeners (backlinks etc.) notice the new leaf.
+        (
+            ws as unknown as { onLayoutChange?: () => void }
+        ).onLayoutChange?.();
     }
 
     unmount(): void {
         this.leaf?.detach();
+        this.containerEl?.detach();
         this.split?.containerEl.detach();
         this.leaf = null;
         this.split = null;
