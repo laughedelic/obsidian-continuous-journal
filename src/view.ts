@@ -60,6 +60,7 @@ export class ContinuousJournalView extends ItemView {
     private hydrator: IntersectionObserver | null = null;
     private extender: IntersectionObserver | null = null;
     private sizer: ResizeObserver | null = null;
+    private layoutWatcher: ResizeObserver | null = null;
 
     constructor(leaf: WorkspaceLeaf) {
         super(leaf);
@@ -99,6 +100,10 @@ export class ContinuousJournalView extends ItemView {
         this.sizer = new ResizeObserver((entries) =>
             this.onEditorResize(entries)
         );
+        // The pane may have no size yet (background tab, plugin reload) —
+        // start/extend rendering whenever the scroller's size changes.
+        this.layoutWatcher = new ResizeObserver(() => this.fillViewport());
+        this.layoutWatcher.observe(this.scrollerEl);
 
         this.registerEvent(
             this.app.vault.on("create", (file) => {
@@ -129,6 +134,7 @@ export class ContinuousJournalView extends ItemView {
         this.hydrator?.disconnect();
         this.extender?.disconnect();
         this.sizer?.disconnect();
+        this.layoutWatcher?.disconnect();
         this.teardownSections();
         this.contentEl.empty();
     }
@@ -171,8 +177,23 @@ export class ContinuousJournalView extends ItemView {
         this.listEl.empty();
     }
 
+    /**
+     * The view can be mounted while its pane has no size (background tab,
+     * plugin reload). Rendering or hydrating then is meaningless — geometry
+     * checks all pass at 0×0 and the whole vault would mount at once.
+     * onResize() re-kicks everything once the pane becomes visible.
+     */
+    private hasLayout(): boolean {
+        return this.scrollerEl.clientHeight > 0;
+    }
+
+    onResize(): void {
+        if (this.hasLayout()) this.fillViewport();
+    }
+
     /** Append day sections until the sentinel is comfortably below view. */
     private fillViewport(): void {
+        if (!this.hasLayout()) return;
         let guard = 0;
         while (this.renderedCount < this.items.length && guard++ < 200) {
             const sentinel = this.sentinelEl.getBoundingClientRect();
@@ -302,7 +323,8 @@ export class ContinuousJournalView extends ItemView {
             section.mounting ||
             section.disposed ||
             section.item.kind !== "note" ||
-            !section.slotEl
+            !section.slotEl ||
+            !this.hasLayout()
         ) {
             return;
         }

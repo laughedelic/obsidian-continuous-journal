@@ -123,6 +123,10 @@
     all: unset;
     display: block;
     width: 100%;
+    /* Obsidian's leaves have `contain: strict` (via a selector that beats
+       `all: unset`); its size containment collapses an auto-height embedded
+       editor to 0. `content` keeps layout/paint isolation without sizing. */
+    contain: content !important;
 }
 
 /* The detached split is just a logical shell; its leaf element is lifted
