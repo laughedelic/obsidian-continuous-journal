@@ -1,0 +1,161 @@
+/* ---------------------------------------------------------------- layout */
+
+.cj-view {
+    padding: 0;
+}
+
+.cj-scroller {
+    height: 100%;
+    overflow-y: auto;
+    padding: var(--size-4-8) 0 30vh 0;
+}
+
+.cj-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.cj-sentinel {
+    height: 1px;
+}
+
+.cj-empty {
+    max-width: var(--file-line-width);
+    margin: var(--size-4-8) auto;
+    color: var(--text-muted);
+    text-align: center;
+}
+
+/* ------------------------------------------------------------- sections */
+
+.cj-day {
+    width: 100%;
+}
+
+.cj-note {
+    padding-bottom: var(--size-4-8);
+}
+
+.cj-note + .cj-note .cj-heading::before {
+    content: "";
+    display: block;
+    height: 1px;
+    margin-bottom: var(--size-4-8);
+    background-color: var(--background-modifier-border);
+}
+
+.cj-heading {
+    max-width: var(--file-line-width);
+    margin: 0 auto var(--size-4-4) auto;
+    padding: 0 var(--size-4-4);
+    display: flex;
+    align-items: center;
+    gap: var(--size-4-2);
+}
+
+.cj-heading-date {
+    font-size: var(--h2-size);
+    font-weight: var(--h2-weight);
+    line-height: var(--h2-line-height);
+    color: var(--h2-color);
+}
+
+.cj-today .cj-heading-date {
+    color: var(--color-accent);
+}
+
+.cj-open-button {
+    opacity: 0;
+    transition: opacity 150ms ease;
+}
+
+.cj-note:hover .cj-open-button {
+    opacity: 1;
+}
+
+/* ------------------------------------------------------------- gap rows */
+
+.cj-gap {
+    max-width: var(--file-line-width);
+    margin: 0 auto;
+    padding: var(--size-2-3) var(--size-4-4);
+    display: flex;
+    align-items: baseline;
+    gap: var(--size-4-2);
+    color: var(--text-faint);
+    cursor: pointer;
+    border-radius: var(--radius-s);
+}
+
+.cj-gap:hover,
+.cj-gap:focus-visible {
+    color: var(--text-muted);
+    background-color: var(--background-modifier-hover);
+}
+
+.cj-gap-action {
+    font-size: var(--font-ui-smaller);
+    opacity: 0;
+    transition: opacity 150ms ease;
+}
+
+.cj-gap:hover .cj-gap-action,
+.cj-gap:focus-visible .cj-gap-action {
+    opacity: 1;
+    color: var(--color-accent);
+}
+
+.cj-gap.cj-today {
+    color: var(--text-muted);
+}
+
+.cj-gap.cj-today .cj-gap-date::after {
+    content: " — today";
+    color: var(--color-accent);
+}
+
+/* ------------------------------------------- embedded editor auto-sizing */
+/* An embedded workspace-leaf must size to its content instead of behaving
+   like a full-height pane; adapted from Hover Editor / Daily Notes Editor. */
+
+.cj-embed .workspace-leaf {
+    all: unset;
+}
+
+.cj-embed .workspace-leaf,
+.cj-embed .workspace-split {
+    display: block;
+    height: 100%;
+    width: 100%;
+}
+
+.cj-embed .view-header {
+    display: none;
+}
+
+/* The timeline renders its own date heading per section. */
+.cj-embed .inline-title {
+    display: none;
+}
+
+.cj-embed .markdown-source-view.mod-cm6 .cm-editor {
+    min-height: auto;
+}
+
+.cj-embed .cm-scroller {
+    padding: 0 !important;
+    overflow-y: clip;
+}
+
+.cj-embed .cm-content {
+    padding-top: 0 !important;
+    padding-bottom: var(--size-4-4) !important;
+}
+
+.cj-embed .view-content {
+    background: none !important;
+}
+
+.cj-embed .embedded-backlinks {
+    min-height: unset !important;
+}

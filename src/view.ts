@@ -1,0 +1,486 @@
+import {
+    ItemView,
+    MarkdownView,
+    Notice,
+    TFile,
+    WorkspaceLeaf,
+    setIcon,
+} from "obsidian";
+import {
+    allNotesByDate,
+    createNoteForDate,
+    dateOfFile,
+    formatDate,
+    hasDailyNotesConfigured,
+    todayISO,
+} from "./daily-notes";
+import { EMBED_CLASS, EmbeddedEditor } from "./embed";
+import { TimelineItem, buildTimeline, timelineIndexOf } from "./timeline";
+
+export const VIEW_TYPE = "continuous-journal";
+
+/** Day sections appended per render batch while scrolling down. */
+const CHUNK_DAYS = 90;
+/** Editors go live this far (viewport multiples) around the visible area. */
+const HYDRATE_MARGIN = "100% 0px";
+/** How far below the viewport (px) the list is extended ahead of scrolling. */
+const EXTEND_MARGIN_PX = 1500;
+/** Off-screen editors are kept alive briefly to survive scroll jitter. */
+const DEHYDRATE_DELAY_MS = 1500;
+/** Height assumed for a note that has never been measured. */
+const FALLBACK_NOTE_HEIGHT = 120;
+
+interface DaySection {
+    item: TimelineItem;
+    rootEl: HTMLElement;
+    slotEl: HTMLElement | null;
+    editor: EmbeddedEditor | null;
+    mounting: boolean;
+    /** Latest IntersectionObserver verdict: should this note be live? */
+    wantsLive: boolean;
+    unloadTimer: number | null;
+    disposed: boolean;
+}
+
+export class ContinuousJournalView extends ItemView {
+    /** Active embedded MarkdownView; maintained by the setActiveLeaf patch. */
+    editMode: MarkdownView | null = null;
+
+    private items: TimelineItem[] = [];
+    private sections = new Map<string, DaySection>();
+    private sectionByEl = new WeakMap<Element, DaySection>();
+    private renderedCount = 0;
+    private today = todayISO();
+    /** Remembered note heights (by date), so re-renders keep scroll geometry. */
+    private knownHeights = new Map<string, number>();
+
+    private scrollerEl!: HTMLElement;
+    private listEl!: HTMLElement;
+    private sentinelEl!: HTMLElement;
+    private hydrator: IntersectionObserver | null = null;
+    private extender: IntersectionObserver | null = null;
+    private sizer: ResizeObserver | null = null;
+
+    constructor(leaf: WorkspaceLeaf) {
+        super(leaf);
+        this.navigation = false;
+    }
+
+    getViewType(): string {
+        return VIEW_TYPE;
+    }
+
+    getDisplayText(): string {
+        return "Journal";
+    }
+
+    getIcon(): string {
+        return "calendar-days";
+    }
+
+    async onOpen(): Promise<void> {
+        this.contentEl.empty();
+        this.contentEl.addClass("cj-view");
+        this.scrollerEl = this.contentEl.createDiv({ cls: "cj-scroller" });
+        this.listEl = this.scrollerEl.createDiv({ cls: "cj-list" });
+        this.sentinelEl = this.scrollerEl.createDiv({ cls: "cj-sentinel" });
+
+        this.hydrator = new IntersectionObserver(
+            (entries) => this.onHydrationChange(entries),
+            { root: this.scrollerEl, rootMargin: HYDRATE_MARGIN }
+        );
+        this.extender = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((e) => e.isIntersecting)) this.fillViewport();
+            },
+            { root: this.scrollerEl, rootMargin: `${EXTEND_MARGIN_PX}px 0px` }
+        );
+        this.extender.observe(this.sentinelEl);
+        this.sizer = new ResizeObserver((entries) =>
+            this.onEditorResize(entries)
+        );
+
+        this.registerEvent(
+            this.app.vault.on("create", (file) => {
+                if (file instanceof TFile) this.onFileCreated(file);
+            })
+        );
+        this.registerEvent(
+            this.app.vault.on("delete", (file) => {
+                if (file instanceof TFile) this.onFileDeleted(file);
+            })
+        );
+        this.registerEvent(
+            this.app.vault.on("rename", (file, oldPath) => {
+                if (file instanceof TFile) this.onFileRenamed(file, oldPath);
+            })
+        );
+        // Midnight rollover: a new "today" placeholder should appear.
+        this.registerInterval(
+            window.setInterval(() => {
+                if (todayISO() !== this.today) this.reload();
+            }, 60_000)
+        );
+
+        this.reload();
+    }
+
+    async onClose(): Promise<void> {
+        this.hydrator?.disconnect();
+        this.extender?.disconnect();
+        this.sizer?.disconnect();
+        this.teardownSections();
+        this.contentEl.empty();
+    }
+
+    // ------------------------------------------------------------------ //
+    // Timeline (re)construction
+
+    /** Rebuild everything from the vault. Preserves the scroll date. */
+    reload(): void {
+        const anchorDate = this.firstVisibleDate();
+        this.teardownSections();
+        this.today = todayISO();
+
+        if (!hasDailyNotesConfigured()) {
+            this.items = [];
+            this.listEl.createDiv({
+                cls: "cj-empty",
+                text: "Daily notes are not enabled. Turn on the core Daily Notes plugin (or Periodic Notes) to use the journal timeline.",
+            });
+            return;
+        }
+
+        this.items = buildTimeline(allNotesByDate(), this.today);
+        this.fillViewport();
+        if (anchorDate) this.scrollToDate(anchorDate);
+    }
+
+    private teardownSections(): void {
+        // Drop all observations at once; sections re-observe as they render.
+        this.hydrator?.disconnect();
+        for (const section of this.sections.values()) {
+            section.disposed = true;
+            if (section.unloadTimer !== null) {
+                window.clearTimeout(section.unloadTimer);
+            }
+            this.dehydrate(section, true);
+        }
+        this.sections.clear();
+        this.renderedCount = 0;
+        this.listEl.empty();
+    }
+
+    /** Append day sections until the sentinel is comfortably below view. */
+    private fillViewport(): void {
+        let guard = 0;
+        while (this.renderedCount < this.items.length && guard++ < 200) {
+            const sentinel = this.sentinelEl.getBoundingClientRect();
+            const root = this.scrollerEl.getBoundingClientRect();
+            if (sentinel.top > root.bottom + EXTEND_MARGIN_PX) break;
+            this.renderChunk();
+        }
+        this.sentinelEl.toggleClass(
+            "cj-done",
+            this.renderedCount >= this.items.length
+        );
+    }
+
+    private renderChunk(): void {
+        const end = Math.min(
+            this.renderedCount + CHUNK_DAYS,
+            this.items.length
+        );
+        for (let i = this.renderedCount; i < end; i++) {
+            const item = this.items[i];
+            const section: DaySection = {
+                item,
+                rootEl: this.listEl.createDiv(),
+                slotEl: null,
+                editor: null,
+                mounting: false,
+                wantsLive: false,
+                unloadTimer: null,
+                disposed: false,
+            };
+            this.sections.set(item.date, section);
+            this.renderSection(section);
+        }
+        this.renderedCount = end;
+    }
+
+    /** (Re)build one day section's DOM to match its current item kind. */
+    private renderSection(section: DaySection): void {
+        this.dehydrate(section, true);
+        this.hydrator?.unobserve(section.rootEl);
+        section.rootEl.empty();
+        section.slotEl = null;
+        this.sectionByEl.set(section.rootEl, section);
+
+        const { item } = section;
+        const isToday = item.date === this.today;
+
+        if (item.kind === "gap") {
+            section.rootEl.className = "cj-day cj-gap";
+            if (isToday) section.rootEl.addClass("cj-today");
+            section.rootEl.setAttribute("role", "button");
+            section.rootEl.setAttribute("tabindex", "0");
+            section.rootEl.setAttribute(
+                "aria-label",
+                `Create daily note for ${item.date}`
+            );
+            section.rootEl.createSpan({
+                cls: "cj-gap-date",
+                text: this.gapLabel(item.date),
+            });
+            section.rootEl.createSpan({
+                cls: "cj-gap-action",
+                text: "create",
+            });
+            const create = () => void this.createGapNote(section);
+            section.rootEl.addEventListener("click", create);
+            section.rootEl.addEventListener("keydown", (evt) => {
+                if (evt.key === "Enter" || evt.key === " ") {
+                    evt.preventDefault();
+                    create();
+                }
+            });
+            return;
+        }
+
+        section.rootEl.className = "cj-day cj-note";
+        if (isToday) section.rootEl.addClass("cj-today");
+        const heading = section.rootEl.createDiv({ cls: "cj-heading" });
+        heading.createSpan({
+            cls: "cj-heading-date",
+            text: this.noteLabel(item.date),
+        });
+        const openBtn = heading.createSpan({
+            cls: "cj-open-button clickable-icon",
+            attr: { "aria-label": "Open in tab" },
+        });
+        setIcon(openBtn, "lucide-maximize-2");
+        openBtn.addEventListener("click", () => {
+            const file = this.app.vault.getAbstractFileByPath(item.path);
+            if (file instanceof TFile) {
+                void this.app.workspace.getLeaf("tab").openFile(file);
+            }
+        });
+
+        section.slotEl = section.rootEl.createDiv({
+            cls: `cj-editor-slot ${EMBED_CLASS}`,
+        });
+        const height = this.knownHeights.get(item.date);
+        section.slotEl.style.minHeight = `${height ?? FALLBACK_NOTE_HEIGHT}px`;
+        // Observing triggers an initial callback, which hydrates when visible.
+        this.hydrator?.observe(section.rootEl);
+    }
+
+    // ------------------------------------------------------------------ //
+    // Editor hydration
+
+    private onHydrationChange(entries: IntersectionObserverEntry[]): void {
+        for (const entry of entries) {
+            const section = this.sectionByEl.get(entry.target);
+            if (!section || section.item.kind !== "note") continue;
+            section.wantsLive = entry.isIntersecting;
+            if (entry.isIntersecting) {
+                if (section.unloadTimer !== null) {
+                    window.clearTimeout(section.unloadTimer);
+                    section.unloadTimer = null;
+                }
+                void this.hydrate(section);
+            } else {
+                this.scheduleDehydrate(section);
+            }
+        }
+    }
+
+    private async hydrate(section: DaySection): Promise<void> {
+        if (
+            section.editor ||
+            section.mounting ||
+            section.disposed ||
+            section.item.kind !== "note" ||
+            !section.slotEl
+        ) {
+            return;
+        }
+        const file = this.app.vault.getAbstractFileByPath(section.item.path);
+        if (!(file instanceof TFile)) return;
+
+        section.mounting = true;
+        const editor = new EmbeddedEditor(this.app, this.leaf);
+        try {
+            await editor.mount(section.slotEl, file);
+        } catch (error) {
+            console.error("Continuous Journal: failed to embed editor", error);
+            editor.unmount();
+            section.mounting = false;
+            return;
+        }
+        section.mounting = false;
+
+        // The world may have changed while the editor was loading.
+        if (section.disposed || section.item.kind !== "note") {
+            editor.unmount();
+            return;
+        }
+        section.editor = editor;
+        if (editor.containerEl) {
+            this.sectionByEl.set(editor.containerEl, section);
+            this.sizer?.observe(editor.containerEl);
+        }
+        if (!section.wantsLive) this.scheduleDehydrate(section);
+    }
+
+    private scheduleDehydrate(section: DaySection): void {
+        if (section.unloadTimer !== null) {
+            window.clearTimeout(section.unloadTimer);
+        }
+        section.unloadTimer = window.setTimeout(() => {
+            section.unloadTimer = null;
+            if (!section.wantsLive) this.dehydrate(section);
+        }, DEHYDRATE_DELAY_MS);
+    }
+
+    private dehydrate(section: DaySection, force = false): void {
+        if (!section.editor) return;
+        // Never tear down the editor the user is typing in.
+        if (
+            !force &&
+            !section.disposed &&
+            section.editor.markdownView === this.editMode
+        ) {
+            return;
+        }
+        const el = section.editor.containerEl;
+        if (el) this.sizer?.unobserve(el);
+        // Pin the freed space so the scroll position doesn't jump.
+        const height = this.knownHeights.get(section.item.date);
+        if (section.slotEl && height) {
+            section.slotEl.style.minHeight = `${height}px`;
+        }
+        section.editor.unmount();
+        section.editor = null;
+    }
+
+    private onEditorResize(entries: ResizeObserverEntry[]): void {
+        for (const entry of entries) {
+            const section = this.sectionByEl.get(entry.target);
+            if (!section || !section.slotEl || !section.editor) continue;
+            const height = entry.contentRect.height;
+            if (height > 0) {
+                this.knownHeights.set(section.item.date, height);
+                section.slotEl.style.minHeight = `${height}px`;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ //
+    // Gap-day creation and vault reconciliation
+
+    private async createGapNote(section: DaySection): Promise<void> {
+        if (section.item.kind !== "gap" || section.disposed) return;
+        const date = section.item.date;
+        try {
+            const file = await createNoteForDate(date);
+            this.adoptNote(date, file.path);
+            const adopted = this.sections.get(date);
+            if (adopted) {
+                await this.hydrate(adopted);
+                if (adopted.editor?.leaf) {
+                    // Routes through the setActiveLeaf patch, which records
+                    // the embedded view as the active editor.
+                    this.app.workspace.setActiveLeaf(adopted.editor.leaf, {
+                        focus: true,
+                    });
+                    adopted.editor.markdownView?.editor?.focus();
+                }
+            }
+        } catch (error) {
+            console.error("Continuous Journal: create failed", error);
+            new Notice(`Could not create the daily note for ${date}.`);
+        }
+    }
+
+    private onFileCreated(file: TFile): void {
+        const date = dateOfFile(file);
+        if (date) this.adoptNote(date, file.path);
+    }
+
+    private onFileDeleted(file: TFile): void {
+        const index = this.items.findIndex(
+            (item) => item.kind === "note" && item.path === file.path
+        );
+        if (index === -1) return;
+        const date = this.items[index].date;
+        this.items[index] = { kind: "gap", date };
+        const section = this.sections.get(date);
+        if (section) {
+            section.item = this.items[index];
+            this.renderSection(section);
+        }
+    }
+
+    private onFileRenamed(file: TFile, oldPath: string): void {
+        const wasInTimeline = this.items.some(
+            (item) => item.kind === "note" && item.path === oldPath
+        );
+        const isDailyNote = dateOfFile(file) !== null;
+        if (wasInTimeline || isDailyNote) this.reload();
+    }
+
+    /** Idempotently turn the day into a note item (re-rendering if shown). */
+    private adoptNote(date: string, path: string): void {
+        const index = timelineIndexOf(this.items, date);
+        if (index === -1) {
+            // Outside the current bounds (new oldest note, future note…).
+            this.reload();
+            return;
+        }
+        const existing = this.items[index];
+        if (existing.kind === "note" && existing.path === path) return;
+        this.items[index] = { kind: "note", date, path };
+        const section = this.sections.get(date);
+        if (section) {
+            section.item = this.items[index];
+            this.renderSection(section);
+        }
+    }
+
+    // ------------------------------------------------------------------ //
+    // Scroll helpers and labels
+
+    private firstVisibleDate(): string | null {
+        if (!this.scrollerEl) return null;
+        const top = this.scrollerEl.getBoundingClientRect().top;
+        for (const child of Array.from(this.listEl.children)) {
+            const section = this.sectionByEl.get(child);
+            if (!section) continue;
+            if (child.getBoundingClientRect().bottom > top) {
+                return section.item.date;
+            }
+        }
+        return null;
+    }
+
+    scrollToDate(date: string): void {
+        const index = timelineIndexOf(this.items, date);
+        if (index === -1) return;
+        while (this.renderedCount <= index) this.renderChunk();
+        const section = this.sections.get(this.items[index].date);
+        if (section) {
+            this.scrollerEl.scrollTop =
+                section.rootEl.offsetTop - this.listEl.offsetTop;
+        }
+    }
+
+    private noteLabel(date: string): string {
+        return formatDate(date, "dddd, LL");
+    }
+
+    private gapLabel(date: string): string {
+        return formatDate(date, "ddd, ll");
+    }
+}
