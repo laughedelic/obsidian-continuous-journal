@@ -1,4 +1,5 @@
 import { Plugin, WorkspaceLeaf } from "obsidian";
+import { dateOfFile } from "./daily-notes";
 import { installWorkspacePatches } from "./embed";
 import {
     ContinuousJournalSettingTab,
@@ -9,15 +10,31 @@ import { ContinuousJournalView, VIEW_TYPE } from "./view";
 
 export default class ContinuousJournalPlugin extends Plugin {
     settings: ContinuousJournalSettings = { ...DEFAULT_SETTINGS };
+    /** Set while the timeline itself intentionally opens a note in a tab. */
+    bypassOpenRedirect = false;
 
     async onload(): Promise<void> {
         await this.loadSettings();
         this.addSettingTab(new ContinuousJournalSettingTab(this.app, this));
 
-        installWorkspacePatches(
-            this,
-            (view) => view instanceof ContinuousJournalView
-        );
+        installWorkspacePatches(this, {
+            isHostView: (view) => view instanceof ContinuousJournalView,
+            redirectOpen: (file, leaf) => {
+                if (this.settings.explorerSync !== "two-way") return null;
+                if (this.bypassOpenRedirect) return null;
+                const date = dateOfFile(file);
+                if (!date) return null;
+                const journalLeaf =
+                    this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
+                if (!journalLeaf || journalLeaf === leaf) return null;
+                const view = journalLeaf.view;
+                if (!(view instanceof ContinuousJournalView)) return null;
+                return () => {
+                    void this.app.workspace.revealLeaf(journalLeaf);
+                    view.scrollToDate(date);
+                };
+            },
+        });
 
         this.registerView(
             VIEW_TYPE,

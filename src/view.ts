@@ -44,6 +44,10 @@ interface DaySection {
     moreBtnEl: HTMLElement | null;
     editor: EmbeddedEditor | null;
     mounting: boolean;
+    /** When the editor finished mounting (performance.now()). */
+    mountedAt: number;
+    /** The slot's current effective (possibly trim-clipped) height. */
+    effHeight: number | null;
     /** Latest IntersectionObserver verdict: should this note be live? */
     wantsLive: boolean;
     unloadTimer: number | null;
@@ -255,7 +259,13 @@ export class ContinuousJournalView extends ItemView {
         );
         this.contentEl.toggleClass("cj-sticky-titles", settings.stickyTitles);
         this.contentEl.toggleClass("cj-trim", settings.trimNotes);
-        for (const style of ["subtle", "outlined", "compact", "hidden"]) {
+        for (const style of [
+            "subtle",
+            "ghost",
+            "outlined",
+            "compact",
+            "hidden",
+        ]) {
             this.contentEl.toggleClass(
                 `cj-gaps-${style}`,
                 settings.gapDisplay === style
@@ -327,6 +337,8 @@ export class ContinuousJournalView extends ItemView {
                 moreBtnEl: null,
                 editor: null,
                 mounting: false,
+                mountedAt: 0,
+                effHeight: null,
                 wantsLive: false,
                 unloadTimer: null,
                 disposed: false,
@@ -365,8 +377,11 @@ export class ContinuousJournalView extends ItemView {
     }
 
     private renderGap(section: DaySection, date: string): void {
+        const ghost = this.plugin.settings.gapDisplay === "ghost";
         const isToday = date === this.today;
-        section.rootEl.className = "cj-day cj-gap";
+        section.rootEl.className = ghost
+            ? "cj-day cj-gap cj-gap-ghost"
+            : "cj-day cj-gap";
         if (isToday) section.rootEl.addClass("cj-today");
         section.rootEl.setAttribute("role", "button");
         section.rootEl.setAttribute("tabindex", "0");
@@ -374,11 +389,27 @@ export class ContinuousJournalView extends ItemView {
             "aria-label",
             `Create daily note for ${date}`
         );
-        section.rootEl.createSpan({
-            cls: "cj-gap-date",
-            text: this.gapLabel(date),
-        });
-        section.rootEl.createSpan({ cls: "cj-gap-action", text: "create" });
+        if (ghost) {
+            // Looks like a regular day heading, greyed out.
+            const heading = section.rootEl.createDiv({ cls: "cj-heading" });
+            const inner = heading.createDiv({ cls: "cj-heading-inner" });
+            inner.createSpan({
+                cls: "cj-heading-date",
+                text: this.noteLabel(date),
+            });
+            const createBtn = inner.createSpan({
+                cls: "cj-create-button clickable-icon",
+                attr: { "aria-label": "Create note" },
+            });
+            setIcon(createBtn, "lucide-plus");
+        } else {
+            const inner = section.rootEl.createDiv({ cls: "cj-gap-inner" });
+            inner.createSpan({
+                cls: "cj-gap-date",
+                text: this.gapLabel(date),
+            });
+            inner.createSpan({ cls: "cj-gap-action", text: "create" });
+        }
         const create = () => void this.createGapNote(section);
         section.rootEl.addEventListener("click", create);
         section.rootEl.addEventListener("keydown", (evt) => {
@@ -441,7 +472,15 @@ export class ContinuousJournalView extends ItemView {
         openBtn.addEventListener("click", () => {
             const file = this.app.vault.getAbstractFileByPath(path);
             if (file instanceof TFile) {
-                void this.app.workspace.getLeaf("tab").openFile(file);
+                // An explicit open must not be redirected back to us.
+                this.plugin.bypassOpenRedirect = true;
+                try {
+                    void this.app.workspace.getLeaf("tab").openFile(file);
+                } finally {
+                    window.setTimeout(() => {
+                        this.plugin.bypassOpenRedirect = false;
+                    }, 50);
+                }
             }
         });
 
@@ -523,6 +562,7 @@ export class ContinuousJournalView extends ItemView {
             return;
         }
         section.editor = editor;
+        section.mountedAt = performance.now();
         if (editor.containerEl) {
             this.sectionByEl.set(editor.containerEl, section);
             this.sizer?.observe(editor.containerEl);
@@ -564,10 +604,20 @@ export class ContinuousJournalView extends ItemView {
             if (!section || !section.slotEl || !section.editor) continue;
             if (section.item.kind !== "note") continue;
             const height = entry.contentRect.height;
-            if (height > 0) {
-                this.knownHeights.set(section.item.date, height);
-                this.updateTrimState(section);
+            if (height <= 0) continue;
+            // CM6 grows the editor as it measures content; during the first
+            // moments after mount, ignore shrinks (partial measurements)
+            // so held space isn't churned.
+            const prev = this.knownHeights.get(section.item.date);
+            if (
+                prev !== undefined &&
+                height < prev &&
+                performance.now() - section.mountedAt < 1000
+            ) {
+                continue;
             }
+            this.knownHeights.set(section.item.date, height);
+            this.updateTrimState(section);
         }
     }
 
@@ -581,9 +631,20 @@ export class ContinuousJournalView extends ItemView {
         section.rootEl.toggleClass("cj-overflow", overflows);
         if (!overflows) section.rootEl.removeClass("cj-expanded");
         const expanded = section.rootEl.hasClass("cj-expanded");
-        section.slotEl.style.minHeight = `${
-            overflows && !expanded ? trimHeight : height
-        }px`;
+        const effective = overflows && !expanded ? trimHeight : height;
+        section.slotEl.style.minHeight = `${effective}px`;
+        // Editors grow while CM6 measures; when that happens to a section
+        // entirely above the viewport, compensate the scroll position so
+        // the content being read doesn't shift (manual scroll anchoring).
+        const previous = section.effHeight;
+        section.effHeight = effective;
+        if (previous !== null && effective !== previous) {
+            const rect = section.rootEl.getBoundingClientRect();
+            const scrollerRect = this.scrollerEl.getBoundingClientRect();
+            if (rect.bottom < scrollerRect.top) {
+                this.scrollerEl.scrollTop += effective - previous;
+            }
+        }
         if (section.moreBtnEl) {
             section.moreBtnEl.setText(expanded ? "· · · less" : "· · ·");
             section.moreBtnEl.setAttribute(
@@ -604,6 +665,7 @@ export class ContinuousJournalView extends ItemView {
     }
 
     private syncActiveNote(): void {
+        if (this.plugin.settings.explorerSync === "off") return;
         if (!this.currentDate) return;
         const section = this.sections.get(this.currentDate);
         if (!section || section.item.kind !== "note") return;
@@ -755,10 +817,15 @@ export class ContinuousJournalView extends ItemView {
             this.renderChunk();
         }
         const section = this.sections.get(date);
-        if (section) {
+        if (!section) return;
+        const align = () => {
             this.scrollerEl.scrollTop =
                 section.rootEl.offsetTop - this.listEl.offsetTop;
-        }
+        };
+        align();
+        // Editors hydrating around the target grow as CM6 measures them,
+        // shifting the target; re-align once they have settled.
+        window.setTimeout(align, 400);
     }
 
     private noteLabel(date: string): string {

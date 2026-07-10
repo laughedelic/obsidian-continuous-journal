@@ -12,6 +12,9 @@
     /* No padding here: sticky titles pin to the scrollport edge, and any
        scroller padding would let content peek above them. */
     padding: 0;
+    /* The view compensates scrollTop itself when off-screen editors change
+       height; native anchoring would double-correct. */
+    overflow-anchor: none;
 }
 
 .cj-list {
@@ -42,23 +45,43 @@
 }
 
 /* Boundary line wherever a note starts, and where notes give way to
-   skipped days — so distinct days never visually merge. */
-.cj-day + .cj-note::before,
-.cj-note + .cj-gap::before,
-.cj-note + .cj-gap-run::before {
+   skipped days — so distinct days never visually merge.
+   IMPORTANT: the line is drawn at the END of the PRECEDING section
+   (::after + :has), never at the top of the note itself. Anything in flow
+   above the sticky title delays its sticking, leaving a see-through strip
+   at the top of the viewport while scrolling. */
+.cj-day:not(.cj-gap-run):has(+ .cj-note)::after,
+.cj-note:has(+ .cj-gap)::after {
     content: "";
     display: block;
     height: 1px;
     width: 100%;
-    margin: 0 0 var(--size-4-6) 0;
+    margin: var(--size-4-6) 0 0 0;
     background-color: var(--background-modifier-border);
 }
 
 /* With Readable Line Length on, the separator hugs the content column:
    a bit wider than the outdented title, not full-bleed. */
-.cj-readable .cj-day + .cj-note::before,
-.cj-readable .cj-note + .cj-gap::before,
-.cj-readable .cj-note + .cj-gap-run::before {
+.cj-readable .cj-day:not(.cj-gap-run):has(+ .cj-note)::after,
+.cj-readable .cj-note:has(+ .cj-gap)::after {
+    max-width: calc(
+        var(--file-line-width) + 2 * var(--cj-outdent) + var(--size-4-4)
+    );
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* Ghost gaps read as regular days: boundary before them as well. */
+.cj-gaps-ghost .cj-day:has(+ .cj-gap.cj-gap-ghost)::after {
+    content: "";
+    display: block;
+    height: 1px;
+    width: 100%;
+    margin: var(--size-4-6) 0 0 0;
+    background-color: var(--background-modifier-border);
+}
+
+.cj-gaps-ghost.cj-readable .cj-day:has(+ .cj-gap.cj-gap-ghost)::after {
     max-width: calc(
         var(--file-line-width) + 2 * var(--cj-outdent) + var(--size-4-4)
     );
@@ -132,9 +155,6 @@
     padding: var(--file-margins, var(--size-4-8));
     padding-top: var(--size-2-3);
     padding-bottom: var(--size-2-3);
-    display: flex;
-    align-items: baseline;
-    gap: var(--size-4-2);
     color: var(--text-faint);
     cursor: pointer;
 }
@@ -145,6 +165,15 @@
     margin-right: auto;
     padding-left: 0;
     padding-right: 0;
+}
+
+/* Row content lives in an inner flex wrapper: the section element itself
+   must stay a plain block so boundary ::before/::after pseudos don't become
+   flex items (that mangles both the line and the date text). */
+.cj-gap-inner {
+    display: flex;
+    align-items: baseline;
+    gap: var(--size-4-2);
 }
 
 .cj-gap:hover,
@@ -173,31 +202,54 @@
     color: var(--color-accent);
 }
 
+/* Variant: ghost — skipped days look like regular day headings, greyed
+   out; the whole row creates the note on click. */
+.cj-gap-ghost {
+    padding: 0;
+}
+
+.cj-gap-ghost .cj-heading-date {
+    color: var(--text-faint);
+    transition: color 150ms ease;
+}
+
+.cj-gap-ghost:hover .cj-heading-date,
+.cj-gap-ghost:focus-visible .cj-heading-date {
+    color: var(--text-muted);
+}
+
+.cj-gap-ghost.cj-today .cj-heading-date {
+    color: var(--color-accent);
+    opacity: 0.7;
+}
+
+.cj-create-button {
+    opacity: 0;
+    transition: opacity 150ms ease;
+}
+
+.cj-gap-ghost:hover .cj-create-button,
+.cj-gap-ghost:focus-visible .cj-create-button {
+    opacity: 1;
+    color: var(--color-accent);
+}
+
 /* Variant: outlined — skipped days are dashed placeholder slots. */
 .cj-gaps-outlined .cj-gap {
+    padding-top: var(--size-4-2);
+    padding-bottom: var(--size-4-2);
+}
+
+.cj-gaps-outlined .cj-gap-inner {
     border: 1px dashed var(--background-modifier-border-hover);
     border-radius: var(--radius-m);
     padding: var(--size-4-2) var(--size-4-4);
-    margin-top: var(--size-4-2);
-    margin-bottom: var(--size-4-2);
     justify-content: center;
 }
 
-.cj-gaps-outlined .cj-gap:hover,
-.cj-gaps-outlined .cj-gap:focus-visible {
+.cj-gaps-outlined .cj-gap:hover .cj-gap-inner,
+.cj-gaps-outlined .cj-gap:focus-visible .cj-gap-inner {
     border-color: var(--color-accent);
-}
-
-.cj-gaps-outlined .cj-day + .cj-note::before,
-.cj-gaps-outlined .cj-note + .cj-gap::before {
-    content: none;
-}
-
-.cj-gaps-outlined:not(.cj-readable) .cj-gap {
-    /* Inset the box from the pane edges (padding is inside the border). */
-    width: auto;
-    margin-left: var(--size-4-8);
-    margin-right: var(--size-4-8);
 }
 
 /* Variant: compact — runs of skipped days collapse into one row. */
@@ -245,16 +297,11 @@
     opacity: 1;
 }
 
-/* The run row replaces the note→gap boundary line with its own rules. */
-.cj-gaps-compact .cj-note + .cj-gap-run::before {
-    margin: 0;
-    width: auto;
-    max-width: none;
-}
-
 /* --------------------------------------------------------- trimmed notes */
 
-.cj-trim .cj-note.cj-overflow:not(.cj-expanded) .cj-editor-slot {
+/* Clip ALL non-expanded slots (not just measured-overflow ones): a freshly
+   mounting editor must never expand past the cap and then snap back. */
+.cj-trim .cj-note:not(.cj-expanded) .cj-editor-slot {
     max-height: var(--cj-trim-height, 600px);
     overflow: hidden;
     position: relative;
@@ -281,6 +328,20 @@
     display: flex;
     justify-content: center;
     margin-top: var(--size-4-2);
+}
+
+/* While unfolded, keep the collapse control reachable: it rides along
+   pinned to the bottom of the viewport until the note's end scrolls in. */
+.cj-trim .cj-note.cj-expanded .cj-more {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    padding: var(--size-4-2) 0;
+    background: linear-gradient(
+        to top,
+        var(--background-primary) 60%,
+        transparent
+    );
 }
 
 .cj-more-btn {

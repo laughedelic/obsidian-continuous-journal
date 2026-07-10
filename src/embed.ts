@@ -145,10 +145,24 @@ export class EmbeddedEditor {
  * - WorkspaceLeaf.openFile: don't flood the quick switcher's recent-files
  *   list every time the timeline hydrates a note while scrolling.
  */
+export interface WorkspacePatchHooks {
+    isHostView: (view: unknown) => boolean;
+    /**
+     * Two-way explorer sync: when a regular (non-embedded) leaf is about to
+     * open a daily note, return a redirect action to run instead of the
+     * open, or null to let the open proceed.
+     */
+    redirectOpen?: (
+        file: TFile,
+        leaf: WorkspaceLeaf
+    ) => (() => void) | null;
+}
+
 export function installWorkspacePatches(
     plugin: Plugin,
-    isHostView: (view: unknown) => boolean
+    hooks: WorkspacePatchHooks
 ): void {
+    const { isHostView } = hooks;
     plugin.register(
         around(Workspace.prototype, {
             setActiveLeaf: (next) => {
@@ -232,29 +246,53 @@ export function installWorkspacePatches(
                     file: TFile,
                     openState?: OpenViewState
                 ) {
-                    if (isEmbeddedJournalLeaf(this)) {
-                        // Install for one tick: suppress this file's entry in
-                        // the recent-files record triggered by this openFile.
-                        setTimeout(
-                            around(Workspace.prototype, {
-                                recordMostRecentOpenedFile(oldRecord) {
-                                    return function (
-                                        this: Workspace,
-                                        recorded: TFile
-                                    ) {
-                                        if (recorded !== file) {
-                                            return oldRecord.call(
-                                                this,
-                                                recorded
-                                            );
-                                        }
-                                    };
-                                },
-                            }),
-                            1
-                        );
+                    if (!isEmbeddedJournalLeaf(this)) {
+                        const redirect = hooks.redirectOpen?.(file, this);
+                        if (redirect) {
+                            redirect();
+                            // A tab freshly created for this open is left
+                            // empty by the cancellation — close it.
+                            if (this.view?.getViewType() === "empty") {
+                                this.detach();
+                            }
+                            return Promise.resolve();
+                        }
+                        return old.call(this, file, openState);
                     }
-                    return old.call(this, file, openState);
+                    // Timeline hydration must be invisible to active-file
+                    // consumers: suppress the quick switcher's recent-files
+                    // record AND the workspace "file-open" event for this
+                    // file (otherwise the file explorer highlight tracks
+                    // notes as they preload below the viewport).
+                    const unpatch = around(Workspace.prototype, {
+                        recordMostRecentOpenedFile(oldRecord) {
+                            return function (
+                                this: Workspace,
+                                recorded: TFile
+                            ) {
+                                if (recorded !== file) {
+                                    return oldRecord.call(this, recorded);
+                                }
+                            };
+                        },
+                        trigger(oldTrigger) {
+                            return function (
+                                this: Workspace,
+                                name: string,
+                                ...data: unknown[]
+                            ) {
+                                if (name === "file-open" && data[0] === file) {
+                                    return;
+                                }
+                                return oldTrigger.call(this, name, ...data);
+                            };
+                        },
+                    });
+                    const result = old.call(this, file, openState);
+                    Promise.resolve(result).finally(() =>
+                        window.setTimeout(unpatch, 100)
+                    );
+                    return result;
                 };
             },
         })
