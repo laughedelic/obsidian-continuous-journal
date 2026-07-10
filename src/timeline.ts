@@ -115,6 +115,47 @@ export function buildTimeline(
     return items;
 }
 
+/** A run of consecutive gap days, newest first. */
+export interface GapRunItem {
+    kind: "gap-run";
+    /** Dates in the run, descending (newest first). Always length >= 2. */
+    dates: string[];
+}
+
+export type RenderItem = TimelineItem | GapRunItem;
+
+/**
+ * Collapse runs of `minRun`-or-more consecutive gap days into single
+ * "gap-run" items. Dates for which `keepSolo` returns true (e.g. today)
+ * break runs and stay individual rows.
+ */
+export function collapseGapRuns(
+    items: readonly TimelineItem[],
+    minRun = 2,
+    keepSolo: (date: string) => boolean = () => false
+): RenderItem[] {
+    const out: RenderItem[] = [];
+    let run: GapItem[] = [];
+    const flush = () => {
+        if (run.length >= minRun) {
+            out.push({ kind: "gap-run", dates: run.map((g) => g.date) });
+        } else {
+            out.push(...run);
+        }
+        run = [];
+    };
+    for (const item of items) {
+        if (item.kind === "gap" && !keepSolo(item.date)) {
+            run.push(item);
+        } else {
+            flush();
+            out.push(item);
+        }
+    }
+    flush();
+    return out;
+}
+
 /**
  * Index of `date` in a timeline built with these bounds (0 = newest).
  * Returns -1 when the date falls outside the timeline.

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     addDays,
     buildTimeline,
+    collapseGapRuns,
     daysBetween,
     isValidDate,
     timelineBounds,
@@ -180,5 +181,59 @@ describe("timelineIndexOf", () => {
         expect(timelineIndexOf(items, "2026-07-09")).toBe(-1);
         expect(timelineIndexOf(items, "2026-07-04")).toBe(-1);
         expect(timelineIndexOf([], "2026-07-08")).toBe(-1);
+    });
+});
+
+describe("collapseGapRuns", () => {
+    const gap = (date: string) => ({ kind: "gap", date }) as const;
+    const note = (date: string) =>
+        ({ kind: "note", date, path: `journal/${date}.md` }) as const;
+
+    it("collapses runs of >= minRun consecutive gaps", () => {
+        const items = [
+            note("2026-07-08"),
+            gap("2026-07-07"),
+            gap("2026-07-06"),
+            gap("2026-07-05"),
+            note("2026-07-04"),
+        ];
+        expect(collapseGapRuns(items)).toEqual([
+            items[0],
+            { kind: "gap-run", dates: ["2026-07-07", "2026-07-06", "2026-07-05"] },
+            items[4],
+        ]);
+    });
+
+    it("keeps single gaps as-is", () => {
+        const items = [note("2026-07-08"), gap("2026-07-07"), note("2026-07-06")];
+        expect(collapseGapRuns(items)).toEqual(items);
+    });
+
+    it("flushes a trailing run", () => {
+        const items = [note("2026-07-08"), gap("2026-07-07"), gap("2026-07-06")];
+        expect(collapseGapRuns(items)).toEqual([
+            items[0],
+            { kind: "gap-run", dates: ["2026-07-07", "2026-07-06"] },
+        ]);
+    });
+
+    it("keepSolo dates break runs and stay individual", () => {
+        const items = [
+            gap("2026-07-08"),
+            gap("2026-07-07"),
+            gap("2026-07-06"),
+            note("2026-07-05"),
+        ];
+        const out = collapseGapRuns(items, 2, (d) => d === "2026-07-08");
+        expect(out).toEqual([
+            gap("2026-07-08"),
+            { kind: "gap-run", dates: ["2026-07-07", "2026-07-06"] },
+            items[3],
+        ]);
+    });
+
+    it("respects a custom minRun", () => {
+        const items = [note("2026-07-08"), gap("2026-07-07"), gap("2026-07-06")];
+        expect(collapseGapRuns(items, 3)).toEqual(items);
     });
 });

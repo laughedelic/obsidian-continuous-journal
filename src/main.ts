@@ -1,9 +1,19 @@
 import { Plugin, WorkspaceLeaf } from "obsidian";
 import { installWorkspacePatches } from "./embed";
+import {
+    ContinuousJournalSettingTab,
+    ContinuousJournalSettings,
+    DEFAULT_SETTINGS,
+} from "./settings";
 import { ContinuousJournalView, VIEW_TYPE } from "./view";
 
 export default class ContinuousJournalPlugin extends Plugin {
+    settings: ContinuousJournalSettings = { ...DEFAULT_SETTINGS };
+
     async onload(): Promise<void> {
+        await this.loadSettings();
+        this.addSettingTab(new ContinuousJournalSettingTab(this.app, this));
+
         installWorkspacePatches(
             this,
             (view) => view instanceof ContinuousJournalView
@@ -11,7 +21,7 @@ export default class ContinuousJournalPlugin extends Plugin {
 
         this.registerView(
             VIEW_TYPE,
-            (leaf: WorkspaceLeaf) => new ContinuousJournalView(leaf)
+            (leaf: WorkspaceLeaf) => new ContinuousJournalView(leaf, this)
         );
 
         this.addRibbonIcon("calendar-days", "Open journal timeline", () => {
@@ -22,6 +32,24 @@ export default class ContinuousJournalPlugin extends Plugin {
             name: "Open journal timeline",
             callback: () => void this.activateView(),
         });
+    }
+
+    async loadSettings(): Promise<void> {
+        this.settings = { ...DEFAULT_SETTINGS, ...(await this.loadData()) };
+    }
+
+    async saveSettings(): Promise<void> {
+        await this.saveData(this.settings);
+    }
+
+    /** Push current settings into every open timeline view. */
+    applySettingsToViews(layoutChanged: boolean): void {
+        for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+            const view = leaf.view;
+            if (view instanceof ContinuousJournalView) {
+                view.onSettingsChanged(layoutChanged);
+            }
+        }
     }
 
     async activateView(): Promise<void> {
