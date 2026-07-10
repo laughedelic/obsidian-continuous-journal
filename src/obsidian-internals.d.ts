@@ -7,4 +7,8 @@ declare module "obsidian" {
         /** @internal recent-files bookkeeping used by the quick switcher */
         recordMostRecentOpenedFile(file: TFile): void;
     }
+    interface Vault {
+        /** @internal editor/appearance settings, e.g. "readableLineLength" */
+        getConfig(key: string): unknown;
+    }
 }

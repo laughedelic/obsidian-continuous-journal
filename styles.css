@@ -40,25 +40,42 @@
     content: "";
     display: block;
     height: 1px;
-    max-width: var(--file-line-width);
-    margin: 0 auto var(--size-4-8) auto;
+    width: 100%;
+    margin: 0 0 var(--size-4-8) 0;
     background-color: var(--background-modifier-border);
 }
 
+/* The date heading is the note's title. Its left edge aligns with the
+   editor content: --file-margins is a padding SHORTHAND (e.g. "32px 32px"),
+   so it must be consumed whole, with the vertical sides overridden. */
 .cj-heading {
-    max-width: var(--file-line-width);
-    margin: 0 auto var(--size-4-4) auto;
-    padding: 0 var(--size-4-4);
+    width: 100%;
+    margin: 0 0 var(--size-4-4) 0;
+    padding: var(--file-margins, var(--size-4-8));
+    padding-top: 0;
+    padding-bottom: 0;
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: var(--size-4-2);
 }
 
 .cj-heading-date {
-    font-size: var(--h2-size);
-    font-weight: var(--h2-weight);
-    line-height: var(--h2-line-height);
-    color: var(--h2-color);
+    font-size: var(--inline-title-size, var(--h1-size));
+    font-weight: var(--inline-title-weight, var(--h1-weight));
+    line-height: var(--inline-title-line-height, var(--h1-line-height));
+    color: var(--inline-title-color, var(--h1-color));
+}
+
+/* With Readable Line Length on, the editor centers a --file-line-width
+   content column; align headings and gap rows to that exact column the
+   same way the editor does (fixed-width box, auto margins, no padding). */
+.cj-readable .cj-heading,
+.cj-readable .cj-gap {
+    max-width: var(--file-line-width);
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 0;
+    padding-right: 0;
 }
 
 .cj-today .cj-heading-date {
@@ -77,9 +94,10 @@
 /* ------------------------------------------------------------- gap rows */
 
 .cj-gap {
-    max-width: var(--file-line-width);
-    margin: 0 auto;
-    padding: var(--size-2-3) var(--size-4-4);
+    width: 100%;
+    padding: var(--file-margins, var(--size-4-8));
+    padding-top: var(--size-2-3);
+    padding-bottom: var(--size-2-3);
     display: flex;
     align-items: baseline;
     gap: var(--size-4-2);
@@ -148,8 +166,11 @@
     min-height: auto;
 }
 
+/* Keep the editor's own horizontal --file-margins padding so content
+   aligns exactly as in a normal pane; only the vertical padding goes. */
 .cj-embed .cm-scroller {
-    padding: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
     overflow-y: clip;
 }
 

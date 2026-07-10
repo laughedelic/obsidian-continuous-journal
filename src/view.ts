@@ -105,6 +105,13 @@ export class ContinuousJournalView extends ItemView {
         this.layoutWatcher = new ResizeObserver(() => this.fillViewport());
         this.layoutWatcher.observe(this.scrollerEl);
 
+        // Track the Readable Line Length setting so headings and gap rows
+        // align with the editor content column in both modes.
+        this.syncReadableClass();
+        this.registerEvent(
+            this.app.workspace.on("css-change", () => this.syncReadableClass())
+        );
+
         this.registerEvent(
             this.app.vault.on("create", (file) => {
                 if (file instanceof TFile) this.onFileCreated(file);
@@ -121,8 +128,10 @@ export class ContinuousJournalView extends ItemView {
             })
         );
         // Midnight rollover: a new "today" placeholder should appear.
+        // (Also re-checks the readable-line-length setting as a fallback.)
         this.registerInterval(
             window.setInterval(() => {
+                this.syncReadableClass();
                 if (todayISO() !== this.today) this.reload();
             }, 60_000)
         );
@@ -188,7 +197,16 @@ export class ContinuousJournalView extends ItemView {
     }
 
     onResize(): void {
+        this.syncReadableClass();
         if (this.hasLayout()) this.fillViewport();
+    }
+
+    /** Mirror the vault's Readable Line Length setting as a view class. */
+    private syncReadableClass(): void {
+        this.contentEl.toggleClass(
+            "cj-readable",
+            this.app.vault.getConfig("readableLineLength") !== false
+        );
     }
 
     /** Append day sections until the sentinel is comfortably below view. */
