@@ -1,5 +1,4 @@
 import { Plugin, WorkspaceLeaf } from "obsidian";
-import { dateOfFile } from "./daily-notes";
 import { installWorkspacePatches } from "./embed";
 import {
     ContinuousJournalSettingTab,
@@ -10,31 +9,15 @@ import { ContinuousJournalView, VIEW_TYPE } from "./view";
 
 export default class ContinuousJournalPlugin extends Plugin {
     settings: ContinuousJournalSettings = { ...DEFAULT_SETTINGS };
-    /** Set while the timeline itself intentionally opens a note in a tab. */
-    bypassOpenRedirect = false;
 
     async onload(): Promise<void> {
         await this.loadSettings();
         this.addSettingTab(new ContinuousJournalSettingTab(this.app, this));
 
-        installWorkspacePatches(this, {
-            isHostView: (view) => view instanceof ContinuousJournalView,
-            redirectOpen: (file, leaf) => {
-                if (this.settings.explorerSync !== "two-way") return null;
-                if (this.bypassOpenRedirect) return null;
-                const date = dateOfFile(file);
-                if (!date) return null;
-                const journalLeaf =
-                    this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
-                if (!journalLeaf || journalLeaf === leaf) return null;
-                const view = journalLeaf.view;
-                if (!(view instanceof ContinuousJournalView)) return null;
-                return () => {
-                    void this.app.workspace.revealLeaf(journalLeaf);
-                    view.scrollToDate(date);
-                };
-            },
-        });
+        installWorkspacePatches(
+            this,
+            (view) => view instanceof ContinuousJournalView
+        );
 
         this.registerView(
             VIEW_TYPE,
@@ -53,16 +36,16 @@ export default class ContinuousJournalPlugin extends Plugin {
 
     async loadSettings(): Promise<void> {
         const raw = ((await this.loadData()) ?? {}) as Record<string, unknown>;
-        // Migrate pre-0.2 gap settings: "compact"/"hidden" styles became
-        // the separate "show skipped days" setting.
-        if (raw.gapDisplay === "compact") {
-            raw.gapDisplay = "subtle";
-            raw.showGaps ??= "condensed";
-        } else if (raw.gapDisplay === "hidden") {
-            raw.gapDisplay = "subtle";
-            raw.showGaps ??= "none";
+        this.settings = { ...DEFAULT_SETTINGS };
+        // Settings written by experimental builds may carry values that no
+        // longer exist in the core — only adopt known ones.
+        if (
+            raw.gapDisplay === "ghost" ||
+            raw.gapDisplay === "subtle" ||
+            raw.gapDisplay === "outlined"
+        ) {
+            this.settings.gapDisplay = raw.gapDisplay;
         }
-        this.settings = { ...DEFAULT_SETTINGS, ...raw };
     }
 
     async saveSettings(): Promise<void> {
@@ -70,11 +53,11 @@ export default class ContinuousJournalPlugin extends Plugin {
     }
 
     /** Push current settings into every open timeline view. */
-    applySettingsToViews(layoutChanged: boolean): void {
+    applySettingsToViews(): void {
         for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
             const view = leaf.view;
             if (view instanceof ContinuousJournalView) {
-                view.onSettingsChanged(layoutChanged);
+                view.onSettingsChanged();
             }
         }
     }

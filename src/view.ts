@@ -16,18 +16,12 @@ import {
 } from "./daily-notes";
 import { EMBED_CLASS, EmbeddedEditor } from "./embed";
 import type ContinuousJournalPlugin from "./main";
-import {
-    RenderItem,
-    TimelineItem,
-    buildTimeline,
-    collapseGapRuns,
-    timelineIndexOf,
-} from "./timeline";
+import { TimelineItem, buildTimeline, timelineIndexOf } from "./timeline";
 
 export const VIEW_TYPE = "continuous-journal";
 
-/** Render units appended per batch while scrolling down. */
-const CHUNK_UNITS = 90;
+/** Day sections appended per render batch while scrolling down. */
+const CHUNK_DAYS = 90;
 /** Editors go live this far (viewport multiples) around the visible area. */
 const HYDRATE_MARGIN = "100% 0px";
 /** How far below the viewport (px) the list is extended ahead of scrolling. */
@@ -38,24 +32,17 @@ const DEHYDRATE_DELAY_MS = 1500;
 const FALLBACK_NOTE_HEIGHT = 120;
 
 interface DaySection {
-    item: RenderItem;
+    item: TimelineItem;
     rootEl: HTMLElement;
     slotEl: HTMLElement | null;
-    moreBtnEl: HTMLElement | null;
     editor: EmbeddedEditor | null;
     mounting: boolean;
     /** When the editor finished mounting (performance.now()). */
     mountedAt: number;
-    /** The slot's current effective (possibly trim-clipped) height. */
-    effHeight: number | null;
     /** Latest IntersectionObserver verdict: should this note be live? */
     wantsLive: boolean;
     unloadTimer: number | null;
     disposed: boolean;
-}
-
-function unitKey(unit: RenderItem): string {
-    return unit.kind === "gap-run" ? unit.dates[0] : unit.date;
 }
 
 export class ContinuousJournalView extends ItemView {
@@ -63,21 +50,12 @@ export class ContinuousJournalView extends ItemView {
     editMode: MarkdownView | null = null;
 
     private items: TimelineItem[] = [];
-    private units: RenderItem[] = [];
     private sections = new Map<string, DaySection>();
     private sectionByEl = new WeakMap<Element, DaySection>();
     private renderedCount = 0;
     private today = todayISO();
     /** Remembered note heights (by date), so re-renders keep scroll geometry. */
     private knownHeights = new Map<string, number>();
-    /** Compact gap runs the user expanded (keyed by the run's newest date). */
-    private expandedRuns = new Set<string>();
-    /** Date of the day currently at the top of the viewport. */
-    private currentDate: string | null = null;
-    private scrollRaf = 0;
-    private lastScrollTop = 0;
-    /** performance.now() until which the user counts as scrolling upward. */
-    private scrollingUpUntil = 0;
 
     private scrollerEl!: HTMLElement;
     private listEl!: HTMLElement;
@@ -140,21 +118,6 @@ export class ContinuousJournalView extends ItemView {
             this.app.workspace.on("css-change", () => this.applyViewClasses())
         );
 
-        // Keep the file explorer highlight on the day being read, and track
-        // scroll direction for the hydration-growth compensation below.
-        this.registerDomEvent(this.scrollerEl, "scroll", () => {
-            const top = this.scrollerEl.scrollTop;
-            if (top < this.lastScrollTop) {
-                this.scrollingUpUntil = performance.now() + 500;
-            }
-            this.lastScrollTop = top;
-            if (this.scrollRaf) return;
-            this.scrollRaf = requestAnimationFrame(() => {
-                this.scrollRaf = 0;
-                this.onScrollSettled();
-            });
-        });
-
         this.registerEvent(
             this.app.vault.on("create", (file) => {
                 if (file instanceof TFile) this.onFileCreated(file);
@@ -183,7 +146,6 @@ export class ContinuousJournalView extends ItemView {
     }
 
     async onClose(): Promise<void> {
-        if (this.scrollRaf) cancelAnimationFrame(this.scrollRaf);
         this.hydrator?.disconnect();
         this.extender?.disconnect();
         this.sizer?.disconnect();
@@ -193,16 +155,9 @@ export class ContinuousJournalView extends ItemView {
     }
 
     /** Called by the plugin when settings change. */
-    onSettingsChanged(layoutChanged: boolean): void {
+    onSettingsChanged(): void {
         this.applyViewClasses();
-        if (layoutChanged) {
-            this.reload();
-        } else {
-            // Re-evaluate trim state of everything rendered.
-            for (const section of new Set(this.sections.values())) {
-                this.updateTrimState(section);
-            }
-        }
+        this.reload();
     }
 
     // ------------------------------------------------------------------ //
@@ -217,7 +172,6 @@ export class ContinuousJournalView extends ItemView {
 
         if (!hasDailyNotesConfigured()) {
             this.items = [];
-            this.units = [];
             this.listEl.createDiv({
                 cls: "cj-empty",
                 text: "Daily notes are not enabled. Turn on the core Daily Notes plugin (or Periodic Notes) to use the journal timeline.",
@@ -226,41 +180,8 @@ export class ContinuousJournalView extends ItemView {
         }
 
         this.items = buildTimeline(allNotesByDate(), this.today);
-        this.units = this.buildUnits();
         this.fillViewport();
         if (anchorDate) this.scrollToDate(anchorDate);
-    }
-
-    /** Timeline items → render units, honoring the show-gaps setting. */
-    private buildUnits(): RenderItem[] {
-        const visibility = this.plugin.settings.showGaps;
-        if (visibility === "none") {
-            return this.items.filter(
-                (item) => item.kind === "note" || item.date === this.today
-            );
-        }
-        if (visibility === "all") return [...this.items];
-        // Condensed: a run of more than 3 skipped days shows its first and
-        // last day with a clickable "…" for the middle.
-        return collapseGapRuns(
-            this.items,
-            4,
-            (date) => date === this.today
-        ).flatMap((unit): RenderItem[] => {
-            if (unit.kind !== "gap-run") return [unit];
-            if (unit.dates.some((date) => this.expandedRuns.has(date))) {
-                return unit.dates.map(
-                    (date): TimelineItem => ({ kind: "gap", date })
-                );
-            }
-            const first = unit.dates[0];
-            const last = unit.dates[unit.dates.length - 1];
-            return [
-                { kind: "gap", date: first },
-                { kind: "gap-run", dates: unit.dates.slice(1, -1) },
-                { kind: "gap", date: last },
-            ];
-        });
     }
 
     /** Mirror settings and editor config as classes on the view. */
@@ -270,24 +191,18 @@ export class ContinuousJournalView extends ItemView {
             "cj-readable",
             this.app.vault.getConfig("readableLineLength") !== false
         );
-        this.contentEl.toggleClass("cj-sticky-titles", settings.stickyTitles);
-        this.contentEl.toggleClass("cj-trim", settings.trimNotes);
         for (const style of ["ghost", "subtle", "outlined"]) {
             this.contentEl.toggleClass(
                 `cj-gaps-${style}`,
                 settings.gapDisplay === style
             );
         }
-        this.contentEl.style.setProperty(
-            "--cj-trim-height",
-            `${settings.trimHeight}px`
-        );
     }
 
     private teardownSections(): void {
         // Drop all observations at once; sections re-observe as they render.
         this.hydrator?.disconnect();
-        for (const section of new Set(this.sections.values())) {
+        for (const section of this.sections.values()) {
             section.disposed = true;
             if (section.unloadTimer !== null) {
                 window.clearTimeout(section.unloadTimer);
@@ -318,7 +233,7 @@ export class ContinuousJournalView extends ItemView {
     private fillViewport(): void {
         if (!this.hasLayout()) return;
         let guard = 0;
-        while (this.renderedCount < this.units.length && guard++ < 200) {
+        while (this.renderedCount < this.items.length && guard++ < 200) {
             const sentinel = this.sentinelEl.getBoundingClientRect();
             const root = this.scrollerEl.getBoundingClientRect();
             if (sentinel.top > root.bottom + EXTEND_MARGIN_PX) break;
@@ -326,37 +241,29 @@ export class ContinuousJournalView extends ItemView {
         }
         this.sentinelEl.toggleClass(
             "cj-done",
-            this.renderedCount >= this.units.length
+            this.renderedCount >= this.items.length
         );
     }
 
     private renderChunk(): void {
         const end = Math.min(
-            this.renderedCount + CHUNK_UNITS,
-            this.units.length
+            this.renderedCount + CHUNK_DAYS,
+            this.items.length
         );
         for (let i = this.renderedCount; i < end; i++) {
-            const unit = this.units[i];
+            const item = this.items[i];
             const section: DaySection = {
-                item: unit,
+                item,
                 rootEl: this.listEl.createDiv(),
                 slotEl: null,
-                moreBtnEl: null,
                 editor: null,
                 mounting: false,
                 mountedAt: 0,
-                effHeight: null,
                 wantsLive: false,
                 unloadTimer: null,
                 disposed: false,
             };
-            if (unit.kind === "gap-run") {
-                for (const date of unit.dates) {
-                    this.sections.set(date, section);
-                }
-            } else {
-                this.sections.set(unit.date, section);
-            }
+            this.sections.set(item.date, section);
             this.renderSection(section);
         }
         this.renderedCount = end;
@@ -368,19 +275,14 @@ export class ContinuousJournalView extends ItemView {
         this.hydrator?.unobserve(section.rootEl);
         section.rootEl.empty();
         section.slotEl = null;
-        section.moreBtnEl = null;
         this.sectionByEl.set(section.rootEl, section);
 
         const { item } = section;
-        if (item.kind === "gap-run") {
-            this.renderGapRun(section, item.dates);
-            return;
-        }
         if (item.kind === "gap") {
             this.renderGap(section, item.date);
-            return;
+        } else {
+            this.renderNote(section, item.date, item.path);
         }
-        this.renderNote(section, item.date, item.path);
     }
 
     private renderGap(section: DaySection, date: string): void {
@@ -427,38 +329,6 @@ export class ContinuousJournalView extends ItemView {
         });
     }
 
-    private renderGapRun(section: DaySection, dates: string[]): void {
-        section.rootEl.className = "cj-day cj-gap-run";
-        section.rootEl.setAttribute("role", "button");
-        section.rootEl.setAttribute("tabindex", "0");
-        section.rootEl.setAttribute(
-            "aria-label",
-            `Show ${dates.length} more skipped days`
-        );
-        const newest = dates[0];
-        const oldest = dates[dates.length - 1];
-        const inner = section.rootEl.createDiv({ cls: "cj-gap-run-inner" });
-        inner.createSpan({
-            cls: "cj-gap-run-count",
-            text: `⋯ ${dates.length} more days`,
-        });
-        inner.createSpan({
-            cls: "cj-gap-run-range",
-            text: `${this.gapLabel(oldest)} – ${this.gapLabel(newest)}`,
-        });
-        const expand = () => {
-            this.expandedRuns.add(dates[0]);
-            this.reload();
-        };
-        section.rootEl.addEventListener("click", expand);
-        section.rootEl.addEventListener("keydown", (evt) => {
-            if (evt.key === "Enter" || evt.key === " ") {
-                evt.preventDefault();
-                expand();
-            }
-        });
-    }
-
     private renderNote(
         section: DaySection,
         date: string,
@@ -480,15 +350,7 @@ export class ContinuousJournalView extends ItemView {
         openBtn.addEventListener("click", () => {
             const file = this.app.vault.getAbstractFileByPath(path);
             if (file instanceof TFile) {
-                // An explicit open must not be redirected back to us.
-                this.plugin.bypassOpenRedirect = true;
-                try {
-                    void this.app.workspace.getLeaf("tab").openFile(file);
-                } finally {
-                    window.setTimeout(() => {
-                        this.plugin.bypassOpenRedirect = false;
-                    }, 50);
-                }
+                void this.app.workspace.getLeaf("tab").openFile(file);
             }
         });
 
@@ -497,31 +359,6 @@ export class ContinuousJournalView extends ItemView {
         });
         const height = this.knownHeights.get(date);
         section.slotEl.style.minHeight = `${height ?? FALLBACK_NOTE_HEIGHT}px`;
-
-        const moreRow = section.rootEl.createDiv({ cls: "cj-more" });
-        section.moreBtnEl = moreRow.createSpan({
-            cls: "cj-more-btn clickable-icon",
-            attr: { role: "button", tabindex: "0" },
-        });
-        section.moreBtnEl.addEventListener("click", () => {
-            const collapsing = section.rootEl.hasClass("cj-expanded");
-            // Decide from the pre-toggle position: updateTrimState's own
-            // scroll compensation shifts things around during the change.
-            const wasAboveTop =
-                section.rootEl.getBoundingClientRect().top <
-                this.scrollerEl.getBoundingClientRect().top;
-            section.rootEl.toggleClass("cj-expanded", !collapsing);
-            this.updateTrimState(section);
-            if (collapsing && wasAboveTop) {
-                // Folding from deep inside a long note: land on the folded
-                // note's top instead of an arbitrary point of the timeline.
-                this.scrollerEl.scrollTop =
-                    section.rootEl.offsetTop - this.listEl.offsetTop;
-                this.lastScrollTop = this.scrollerEl.scrollTop;
-            }
-        });
-
-        this.updateTrimState(section);
         // Observing triggers an initial callback, which hydrates when visible.
         this.hydrator?.observe(section.rootEl);
     }
@@ -608,10 +445,15 @@ export class ContinuousJournalView extends ItemView {
         }
         const el = section.editor.containerEl;
         if (el) this.sizer?.unobserve(el);
+        // Pin the freed space so the scroll position doesn't jump.
+        const height = this.knownHeights.get(
+            section.item.kind === "note" ? section.item.date : ""
+        );
+        if (section.slotEl && height) {
+            section.slotEl.style.minHeight = `${height}px`;
+        }
         section.editor.unmount();
         section.editor = null;
-        // Pin the freed space so the scroll position doesn't jump.
-        this.updateTrimState(section);
     }
 
     private onEditorResize(entries: ResizeObserverEntry[]): void {
@@ -633,97 +475,8 @@ export class ContinuousJournalView extends ItemView {
                 continue;
             }
             this.knownHeights.set(section.item.date, height);
-            this.updateTrimState(section);
+            section.slotEl.style.minHeight = `${height}px`;
         }
-    }
-
-    /** Sync a note section's pinned height, trim classes, and more-button. */
-    private updateTrimState(section: DaySection): void {
-        if (section.item.kind !== "note" || !section.slotEl) return;
-        const height =
-            this.knownHeights.get(section.item.date) ?? FALLBACK_NOTE_HEIGHT;
-        const { trimNotes, trimHeight } = this.plugin.settings;
-        const overflows = trimNotes && height > trimHeight;
-        section.rootEl.toggleClass("cj-overflow", overflows);
-        if (!overflows) section.rootEl.removeClass("cj-expanded");
-        const expanded = section.rootEl.hasClass("cj-expanded");
-        const effective = overflows && !expanded ? trimHeight : height;
-        section.slotEl.style.minHeight = `${effective}px`;
-        // Editors grow while CM6 measures; when that happens above the
-        // reader, compensate the scroll position (manual scroll anchoring):
-        // - always, for sections entirely above the viewport;
-        // - while scrolling UP, also for the section straddling the top
-        //   edge — anchoring its bottom makes it reveal gradually instead
-        //   of jumping into view as it hydrates.
-        const previous = section.effHeight;
-        section.effHeight = effective;
-        if (previous !== null && effective !== previous) {
-            const rect = section.rootEl.getBoundingClientRect();
-            const scrollerRect = this.scrollerEl.getBoundingClientRect();
-            const fullyAbove = rect.bottom < scrollerRect.top;
-            const straddlingWhileScrollingUp =
-                rect.top < scrollerRect.top &&
-                performance.now() < this.scrollingUpUntil;
-            if (fullyAbove || straddlingWhileScrollingUp) {
-                this.scrollerEl.scrollTop += effective - previous;
-                this.lastScrollTop = this.scrollerEl.scrollTop;
-            }
-        }
-        if (section.moreBtnEl) {
-            setIcon(
-                section.moreBtnEl,
-                expanded ? "lucide-chevrons-down-up" : "lucide-chevrons-up-down"
-            );
-            const label = expanded ? "Collapse note" : "Show full note";
-            section.moreBtnEl.setAttribute("aria-label", label);
-            section.moreBtnEl.setAttribute("title", label);
-        }
-    }
-
-    // ------------------------------------------------------------------ //
-    // Scroll tracking: explorer highlight follows the day being read
-
-    private onScrollSettled(): void {
-        const date = this.topVisibleDate();
-        if (!date || date === this.currentDate) return;
-        this.currentDate = date;
-        this.syncActiveNote();
-    }
-
-    private syncActiveNote(): void {
-        if (this.plugin.settings.explorerSync === "off") return;
-        if (!this.currentDate) return;
-        const section = this.sections.get(this.currentDate);
-        if (!section || section.item.kind !== "note") return;
-        const leaf = section.editor?.leaf;
-        if (!leaf) return;
-        // Don't steal the active-editor role while the user is typing in
-        // some other embedded note.
-        const active = document.activeElement;
-        if (active && active.closest(`.${EMBED_CLASS}`)) return;
-        this.app.workspace.setActiveLeaf(leaf, { focus: false });
-        // setActiveLeaf resolves to the same host leaf every time, so
-        // active-file listeners (e.g. the file explorer's highlight) don't
-        // notice the change — announce it explicitly.
-        const file = this.app.vault.getAbstractFileByPath(section.item.path);
-        if (file instanceof TFile) {
-            this.app.workspace.trigger("file-open", file);
-        }
-    }
-
-    /** Date of the section at the top of the viewport (O(1) via hit-test). */
-    private topVisibleDate(): string | null {
-        const rect = this.scrollerEl.getBoundingClientRect();
-        const el = document.elementFromPoint(
-            rect.left + rect.width / 2,
-            rect.top + 8
-        );
-        const dayEl = el?.closest(".cj-day");
-        if (dayEl) {
-            const section = this.sectionByEl.get(dayEl);
-            if (section) return unitKey(section.item);
-        }
-        return this.firstVisibleDate();
     }
 
     // ------------------------------------------------------------------ //
@@ -766,15 +519,10 @@ export class ContinuousJournalView extends ItemView {
         const date = this.items[index].date;
         this.items[index] = { kind: "gap", date };
         const section = this.sections.get(date);
-        // Gap grouping may change around the demoted day; rebuild unless
-        // every skipped day renders individually.
-        if (!section || this.plugin.settings.showGaps !== "all") {
-            this.reload();
-            return;
+        if (section) {
+            section.item = this.items[index];
+            this.renderSection(section);
         }
-        section.item = this.items[index];
-        this.units = this.buildUnits();
-        this.renderSection(section);
     }
 
     private onFileRenamed(file: TFile, oldPath: string): void {
@@ -797,14 +545,10 @@ export class ContinuousJournalView extends ItemView {
         if (existing.kind === "note" && existing.path === path) return;
         this.items[index] = { kind: "note", date, path };
         const section = this.sections.get(date);
-        if (!section || section.item.kind === "gap-run") {
-            // Not rendered yet, hidden, or buried in a collapsed run.
-            this.reload();
-            return;
+        if (section) {
+            section.item = this.items[index];
+            this.renderSection(section);
         }
-        section.item = this.items[index];
-        this.units = this.buildUnits();
-        this.renderSection(section);
     }
 
     // ------------------------------------------------------------------ //
@@ -817,31 +561,17 @@ export class ContinuousJournalView extends ItemView {
             const section = this.sectionByEl.get(child);
             if (!section) continue;
             if (child.getBoundingClientRect().bottom > top) {
-                return unitKey(section.item);
+                return section.item.date;
             }
         }
         return null;
     }
 
     scrollToDate(date: string): void {
-        if (timelineIndexOf(this.items, date) === -1) return;
-        let guard = 0;
-        while (
-            !this.sections.has(date) &&
-            this.renderedCount < this.units.length &&
-            guard++ < 100
-        ) {
-            const last = this.units[this.renderedCount - 1];
-            if (last) {
-                const oldest =
-                    last.kind === "gap-run"
-                        ? last.dates[last.dates.length - 1]
-                        : last.date;
-                if (oldest < date) break; // passed it (hidden mode)
-            }
-            this.renderChunk();
-        }
-        const section = this.sections.get(date);
+        const index = timelineIndexOf(this.items, date);
+        if (index === -1) return;
+        while (this.renderedCount <= index) this.renderChunk();
+        const section = this.sections.get(this.items[index].date);
         if (!section) return;
         const align = () => {
             this.scrollerEl.scrollTop =

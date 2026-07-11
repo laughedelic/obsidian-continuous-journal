@@ -145,24 +145,10 @@ export class EmbeddedEditor {
  * - WorkspaceLeaf.openFile: don't flood the quick switcher's recent-files
  *   list every time the timeline hydrates a note while scrolling.
  */
-export interface WorkspacePatchHooks {
-    isHostView: (view: unknown) => boolean;
-    /**
-     * Two-way explorer sync: when a regular (non-embedded) leaf is about to
-     * open a daily note, return a redirect action to run instead of the
-     * open, or null to let the open proceed.
-     */
-    redirectOpen?: (
-        file: TFile,
-        leaf: WorkspaceLeaf
-    ) => (() => void) | null;
-}
-
 export function installWorkspacePatches(
     plugin: Plugin,
-    hooks: WorkspacePatchHooks
+    isHostView: (view: unknown) => boolean
 ): void {
-    const { isHostView } = hooks;
     plugin.register(
         around(Workspace.prototype, {
             setActiveLeaf: (next) => {
@@ -247,16 +233,6 @@ export function installWorkspacePatches(
                     openState?: OpenViewState
                 ) {
                     if (!isEmbeddedJournalLeaf(this)) {
-                        const redirect = hooks.redirectOpen?.(file, this);
-                        if (redirect) {
-                            redirect();
-                            // A tab freshly created for this open is left
-                            // empty by the cancellation — close it.
-                            if (this.view?.getViewType() === "empty") {
-                                this.detach();
-                            }
-                            return Promise.resolve();
-                        }
                         return old.call(this, file, openState);
                     }
                     // Timeline hydration must be invisible to active-file

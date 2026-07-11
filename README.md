@@ -49,10 +49,25 @@ the plugin. For perf testing, generate a synthetic history:
 node scripts/gen-test-vault.mjs <vault>/journal 5 0.7
 ```
 
+## Scope
+
+`main` is deliberately a lean core: the timeline, windowed editors, gap-day
+creation, and three gap styles (ghost titles / subtle rows / outlined
+placeholders). Scrolling relies on the browser's native scroll anchoring
+plus simple measured-height pinning.
+
+Experimental features live on `feature/experiments`, to be re-extracted and
+stabilized one at a time on their own branches:
+
+- Sticky day titles while scrolling long notes.
+- Trim long notes to a max height with inline unfold.
+- File-explorer sync (highlight follows scrolling; two-way: opening a daily
+  note scrolls the timeline instead of opening a tab).
+- Condensed display of long runs of skipped days (first + "…" + last).
+
 ## Roadmap
 
 - Time-Machine-style scrubber on the right edge: month/year ticks, a dot per
   existing note, drag to jump across months (kept strictly decoupled from the
   timeline core).
-- Collapse long runs of missing days into an expandable "N skipped days" row.
 - Reading-mode sections / mobile polish.
