@@ -52,7 +52,17 @@ export default class ContinuousJournalPlugin extends Plugin {
     }
 
     async loadSettings(): Promise<void> {
-        this.settings = { ...DEFAULT_SETTINGS, ...(await this.loadData()) };
+        const raw = ((await this.loadData()) ?? {}) as Record<string, unknown>;
+        // Migrate pre-0.2 gap settings: "compact"/"hidden" styles became
+        // the separate "show skipped days" setting.
+        if (raw.gapDisplay === "compact") {
+            raw.gapDisplay = "subtle";
+            raw.showGaps ??= "condensed";
+        } else if (raw.gapDisplay === "hidden") {
+            raw.gapDisplay = "subtle";
+            raw.showGaps ??= "none";
+        }
+        this.settings = { ...DEFAULT_SETTINGS, ...raw };
     }
 
     async saveSettings(): Promise<void> {

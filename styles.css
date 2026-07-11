@@ -159,21 +159,20 @@
     cursor: pointer;
 }
 
-.cj-readable .cj-gap {
-    max-width: var(--file-line-width);
-    margin-left: auto;
-    margin-right: auto;
-    padding-left: 0;
-    padding-right: 0;
-}
-
 /* Row content lives in an inner flex wrapper: the section element itself
-   must stay a plain block so boundary ::before/::after pseudos don't become
-   flex items (that mangles both the line and the date text). */
+   stays a full-width plain block — exactly like note sections — so boundary
+   ::after separators and inner content compute against the same geometry
+   (a width-constrained section would indent both), and pseudo-elements
+   never become flex items (that mangles the line and the date text). */
 .cj-gap-inner {
     display: flex;
     align-items: baseline;
     gap: var(--size-4-2);
+}
+
+.cj-readable .cj-gap-inner {
+    max-width: var(--file-line-width);
+    margin: 0 auto;
 }
 
 .cj-gap:hover,
@@ -203,9 +202,14 @@
 }
 
 /* Variant: ghost — skipped days look like regular day headings, greyed
-   out; the whole row creates the note on click. */
+   out; the whole row creates the note on click. The inner .cj-heading
+   carries the same margins/centering as real note headings. */
 .cj-gap-ghost {
     padding: 0;
+}
+
+.cj-gap-ghost .cj-heading {
+    margin-bottom: 0;
 }
 
 .cj-gap-ghost .cj-heading-date {
@@ -252,21 +256,34 @@
     border-color: var(--color-accent);
 }
 
-/* Variant: compact — runs of skipped days collapse into one row. */
+/* Condensed runs: the "…" row standing in for the middle of a long run
+   of skipped days. */
 .cj-gap-run {
     display: flex;
     align-items: center;
     gap: var(--size-4-3);
-    padding: var(--size-4-2) 0;
+    padding: var(--file-margins, var(--size-4-8));
+    padding-top: var(--size-4-2);
+    padding-bottom: var(--size-4-2);
     color: var(--text-faint);
     font-size: var(--font-ui-smaller);
     cursor: pointer;
 }
 
 .cj-readable .cj-gap-run {
-    max-width: var(--file-line-width);
+    max-width: calc(
+        var(--file-line-width) + 2 * var(--cj-outdent) + var(--size-4-4)
+    );
     margin-left: auto;
     margin-right: auto;
+    padding-left: 0;
+    padding-right: 0;
+}
+
+.cj-gap-run-inner {
+    display: flex;
+    align-items: baseline;
+    gap: var(--size-4-3);
 }
 
 .cj-gap-run::before,
@@ -345,16 +362,12 @@
 }
 
 .cj-more-btn {
-    padding: 0 var(--size-4-4);
-    border-radius: var(--radius-s);
+    /* .clickable-icon supplies hover/active styling from the theme. */
     color: var(--text-faint);
-    letter-spacing: 2px;
-    cursor: pointer;
 }
 
 .cj-more-btn:hover {
     color: var(--text-normal);
-    background-color: var(--background-modifier-hover);
 }
 
 /* ------------------------------------------- embedded editor auto-sizing */

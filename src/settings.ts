@@ -1,14 +1,18 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type ContinuousJournalPlugin from "./main";
 
-/** How skipped days appear in the timeline. */
-export type GapDisplay = "subtle" | "ghost" | "outlined" | "compact" | "hidden";
+/** How skipped days are styled in the timeline. */
+export type GapDisplay = "ghost" | "subtle" | "outlined";
+
+/** How many skipped days appear. */
+export type GapVisibility = "all" | "condensed" | "none";
 
 /** How the timeline cooperates with the file explorer. */
 export type ExplorerSync = "off" | "highlight" | "two-way";
 
 export interface ContinuousJournalSettings {
     gapDisplay: GapDisplay;
+    showGaps: GapVisibility;
     explorerSync: ExplorerSync;
     stickyTitles: boolean;
     trimNotes: boolean;
@@ -17,7 +21,8 @@ export interface ContinuousJournalSettings {
 }
 
 export const DEFAULT_SETTINGS: ContinuousJournalSettings = {
-    gapDisplay: "subtle",
+    gapDisplay: "ghost",
+    showGaps: "condensed",
     explorerSync: "highlight",
     stickyTitles: true,
     trimNotes: false,
@@ -37,22 +42,38 @@ export class ContinuousJournalSettingTab extends PluginSettingTab {
         containerEl.empty();
 
         new Setting(containerEl)
-            .setName("Skipped days")
-            .setDesc(
-                "How days without a note appear in the timeline. " +
-                    "Today always shows a create row."
-            )
+            .setName("Skipped day style")
+            .setDesc("How days without a note look. Click one to create it.")
             .addDropdown((dd) =>
                 dd
-                    .addOption("subtle", "Subtle rows (one line per day)")
                     .addOption("ghost", "Ghost titles (like normal days)")
+                    .addOption("subtle", "Subtle rows (one line per day)")
                     .addOption("outlined", "Outlined placeholders")
-                    .addOption("compact", "Compact (collapse runs of days)")
-                    .addOption("hidden", "Hidden")
                     .setValue(this.plugin.settings.gapDisplay)
                     .onChange(async (value) => {
                         this.plugin.settings.gapDisplay =
                             value as GapDisplay;
+                        await this.plugin.saveSettings();
+                        this.plugin.applySettingsToViews(true);
+                    })
+            );
+
+        new Setting(containerEl)
+            .setName("Show skipped days")
+            .setDesc(
+                "Condensed shows at most the first and last day of a long " +
+                    "run of skipped days, with a clickable “…” for the rest. " +
+                    "Today always shows a create row."
+            )
+            .addDropdown((dd) =>
+                dd
+                    .addOption("all", "All")
+                    .addOption("condensed", "Condensed (long runs fold)")
+                    .addOption("none", "None")
+                    .setValue(this.plugin.settings.showGaps)
+                    .onChange(async (value) => {
+                        this.plugin.settings.showGaps =
+                            value as GapVisibility;
                         await this.plugin.saveSettings();
                         this.plugin.applySettingsToViews(true);
                     })
