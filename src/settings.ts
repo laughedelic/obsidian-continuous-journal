@@ -6,10 +6,12 @@ export type GapDisplay = "ghost" | "subtle" | "outlined";
 
 export interface ContinuousJournalSettings {
     gapDisplay: GapDisplay;
+    stickyTitles: boolean;
 }
 
 export const DEFAULT_SETTINGS: ContinuousJournalSettings = {
     gapDisplay: "ghost",
+    stickyTitles: true,
 };
 
 export class ContinuousJournalSettingTab extends PluginSettingTab {
@@ -37,7 +39,23 @@ export class ContinuousJournalSettingTab extends PluginSettingTab {
                         this.plugin.settings.gapDisplay =
                             value as GapDisplay;
                         await this.plugin.saveSettings();
-                        this.plugin.applySettingsToViews();
+                        this.plugin.applySettingsToViews(true);
+                    })
+            );
+
+        new Setting(containerEl)
+            .setName("Sticky note titles")
+            .setDesc(
+                "Keep the current day's title pinned to the top while " +
+                    "scrolling through a long note."
+            )
+            .addToggle((toggle) =>
+                toggle
+                    .setValue(this.plugin.settings.stickyTitles)
+                    .onChange(async (value) => {
+                        this.plugin.settings.stickyTitles = value;
+                        await this.plugin.saveSettings();
+                        this.plugin.applySettingsToViews(false);
                     })
             );
     }

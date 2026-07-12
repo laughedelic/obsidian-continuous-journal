@@ -155,9 +155,9 @@ export class ContinuousJournalView extends ItemView {
     }
 
     /** Called by the plugin when settings change. */
-    onSettingsChanged(): void {
+    onSettingsChanged(layoutChanged: boolean): void {
         this.applyViewClasses();
-        this.reload();
+        if (layoutChanged) this.reload();
     }
 
     // ------------------------------------------------------------------ //
@@ -197,6 +197,7 @@ export class ContinuousJournalView extends ItemView {
                 settings.gapDisplay === style
             );
         }
+        this.contentEl.toggleClass("cj-sticky-titles", settings.stickyTitles);
     }
 
     private teardownSections(): void {

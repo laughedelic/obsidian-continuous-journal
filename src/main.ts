@@ -46,6 +46,9 @@ export default class ContinuousJournalPlugin extends Plugin {
         ) {
             this.settings.gapDisplay = raw.gapDisplay;
         }
+        if (typeof raw.stickyTitles === "boolean") {
+            this.settings.stickyTitles = raw.stickyTitles;
+        }
     }
 
     async saveSettings(): Promise<void> {
@@ -53,11 +56,11 @@ export default class ContinuousJournalPlugin extends Plugin {
     }
 
     /** Push current settings into every open timeline view. */
-    applySettingsToViews(): void {
+    applySettingsToViews(layoutChanged: boolean): void {
         for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
             const view = leaf.view;
             if (view instanceof ContinuousJournalView) {
-                view.onSettingsChanged();
+                view.onSettingsChanged(layoutChanged);
             }
         }
     }
