@@ -41,11 +41,13 @@
 
 /* Boundary line wherever a note starts, and where notes give way to
    skipped days — so distinct days never visually merge.
-   IMPORTANT: the line is drawn at the END of the PRECEDING section
-   (::after + :has), never at the top of the note itself: the day title
-   must stay the first in-flow content of its section. */
-.cj-day:has(+ .cj-note)::after,
-.cj-note:has(+ .cj-gap)::after {
+   IMPORTANT: `.cj-boundary` is computed in view.ts (from the item's own kind
+   and its successor's kind — a relation `:has(+ …)` could express in CSS,
+   but at the cost of re-evaluating on every sibling insertion while the
+   timeline scrolls) and applied to the END of the PRECEDING section, never
+   the top of the note itself: the day title must stay the first in-flow
+   content of its section. */
+.cj-boundary::after {
     content: "";
     display: block;
     height: 1px;
@@ -56,26 +58,7 @@
 
 /* With Readable Line Length on, the separator hugs the content column:
    a bit wider than the outdented title, not full-bleed. */
-.cj-readable .cj-day:has(+ .cj-note)::after,
-.cj-readable .cj-note:has(+ .cj-gap)::after {
-    max-width: calc(
-        var(--file-line-width) + 2 * var(--cj-outdent) + var(--size-4-4)
-    );
-    margin-left: auto;
-    margin-right: auto;
-}
-
-/* Ghost gaps read as regular days: boundary before them as well. */
-.cj-gaps-ghost .cj-day:has(+ .cj-gap.cj-gap-ghost)::after {
-    content: "";
-    display: block;
-    height: 1px;
-    width: 100%;
-    margin: var(--size-4-6) 0 0 0;
-    background-color: var(--background-modifier-border);
-}
-
-.cj-gaps-ghost.cj-readable .cj-day:has(+ .cj-gap.cj-gap-ghost)::after {
+.cj-readable .cj-boundary::after {
     max-width: calc(
         var(--file-line-width) + 2 * var(--cj-outdent) + var(--size-4-4)
     );
@@ -240,14 +223,25 @@
 /* An embedded workspace-leaf must size to its content instead of behaving
    like a full-height pane; adapted from Hover Editor / Daily Notes Editor. */
 
+/* `all: unset` (rather than a piecemeal property reset) is deliberate: an
+   embedded leaf must shed every layout/visual property Obsidian applies to
+   a normal pane (position, inset, background, border, z-index…), and this
+   is the only way to do that without hardcoding — and re-breaking on any
+   Obsidian update to — that property list. */
 .cj-embed .workspace-leaf {
     all: unset;
     display: block;
     width: 100%;
-    /* Obsidian's leaves have `contain: strict` (via a selector that beats
-       `all: unset`); its size containment collapses an auto-height embedded
-       editor to 0. `content` keeps layout/paint isolation without sizing. */
-    contain: content !important;
+}
+
+/* Obsidian sets `contain: strict` via a selector more specific than a plain
+   `.cj-embed .workspace-leaf`, so it survives `all: unset` above; the
+   doubled class here raises our specificity to clear it without
+   `!important`. Size containment would otherwise collapse an auto-height
+   embedded editor to 0 — `content` keeps layout/paint isolation without
+   sizing. */
+.cj-embed.cj-embed .workspace-leaf {
+    contain: content;
 }
 
 /* The detached split is just a logical shell; its leaf element is lifted
@@ -270,22 +264,24 @@
 }
 
 /* Keep the editor's own horizontal --file-margins padding so content
-   aligns exactly as in a normal pane; only the vertical padding goes. */
-.cj-embed .cm-scroller {
-    padding-top: 0 !important;
-    padding-bottom: 0 !important;
+   aligns exactly as in a normal pane; only the vertical padding goes.
+   Doubled class raises specificity above Obsidian/CM6's own rules, in
+   place of `!important`. */
+.cj-embed.cj-embed .cm-scroller {
+    padding-top: 0;
+    padding-bottom: 0;
     overflow-y: clip;
 }
 
-.cj-embed .cm-content {
-    padding-top: 0 !important;
-    padding-bottom: var(--size-4-4) !important;
+.cj-embed.cj-embed .cm-content {
+    padding-top: 0;
+    padding-bottom: var(--size-4-4);
 }
 
-.cj-embed .view-content {
-    background: none !important;
+.cj-embed.cj-embed .view-content {
+    background: none;
 }
 
-.cj-embed .embedded-backlinks {
-    min-height: unset !important;
+.cj-embed.cj-embed .embedded-backlinks {
+    min-height: unset;
 }

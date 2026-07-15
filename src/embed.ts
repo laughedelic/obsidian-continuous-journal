@@ -180,7 +180,7 @@ export function installWorkspacePatches(
                         return;
                     }
                     return forward.call(this, leaf, ...rest);
-                } as never;
+                };
             },
             getActiveViewOfType: ((
                     next: (this: Workspace, type: unknown) => unknown
@@ -265,7 +265,7 @@ export function installWorkspacePatches(
                         },
                     });
                     const result = old.call(this, file, openState);
-                    Promise.resolve(result).finally(() =>
+                    void Promise.resolve(result).finally(() =>
                         window.setTimeout(unpatch, 100)
                     );
                     return result;

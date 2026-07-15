@@ -6,6 +6,7 @@
  * config.
  */
 import { Notice, TFile, moment } from "obsidian";
+import type { Moment, MomentFormatSpecification } from "moment";
 import {
     appHasDailyNotesPluginLoaded,
     createDailyNote,
@@ -15,10 +16,14 @@ import {
 
 const ISO = "YYYY-MM-DD";
 
-// Obsidian types its moment export as a namespace, but the runtime export is
-// the callable moment function.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const momentFn = moment as unknown as (input?: string, format?: string) => any;
+// Obsidian types its moment export as a namespace (`typeof Moment`), which
+// loses the callable signature; the runtime export is the callable moment
+// function, so re-cast it to that shape.
+type MomentFn = (
+    input?: string,
+    format?: MomentFormatSpecification
+) => Moment;
+const momentFn = moment as unknown as MomentFn;
 
 export function todayISO(): string {
     return momentFn().format(ISO);
@@ -35,16 +40,14 @@ export function hasDailyNotesConfigured(): boolean {
 
 /** ISO date of a daily note file, or null when it isn't one. */
 export function dateOfFile(file: TFile): string | null {
-    // The library ships its own obsidian typings; the runtime objects are
-    // identical, hence the casts.
-    const m = getDateFromFile(file as never, "day");
+    const m = getDateFromFile(file, "day");
     return m ? m.format(ISO) : null;
 }
 
 /** All daily notes in the vault, keyed by ISO date. */
 export function allNotesByDate(): Map<string, string> {
     const byDate = new Map<string, string>();
-    let all: Record<string, unknown>;
+    let all: Record<string, TFile>;
     try {
         all = getAllDailyNotes();
     } catch (error) {
@@ -65,5 +68,8 @@ export function allNotesByDate(): Map<string, string> {
 /** Create the daily note for a date, respecting folder/format/template. */
 export async function createNoteForDate(dateISO: string): Promise<TFile> {
     const file = await createDailyNote(momentFn(dateISO, ISO));
-    return file as unknown as TFile;
+    if (!file) {
+        throw new Error(`Could not create the daily note for ${dateISO}.`);
+    }
+    return file;
 }

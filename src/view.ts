@@ -283,6 +283,40 @@ export class ContinuousJournalView extends ItemView {
         } else {
             this.renderNote(section, item.date, item.path);
         }
+        this.applyBoundaryClass(section);
+    }
+
+    /**
+     * Whether a boundary line should be drawn below this section, based on
+     * its own kind and its successor's — the sole reason `this.items` (not
+     * just the rendered DOM) is consulted here. Computed in JS rather than
+     * via a `:has(+ …)` CSS selector, which would re-run on every sibling
+     * insertion while the timeline scrolls.
+     */
+    private boundaryBelow(item: TimelineItem): boolean {
+        const index = timelineIndexOf(this.items, item.date);
+        const next = index === -1 ? undefined : this.items[index + 1];
+        if (!next) return false;
+        if (next.kind === "note") return true;
+        return (
+            item.kind === "note" || this.plugin.settings.gapDisplay === "ghost"
+        );
+    }
+
+    private applyBoundaryClass(section: DaySection): void {
+        section.rootEl.toggleClass(
+            "cj-boundary",
+            this.boundaryBelow(section.item)
+        );
+    }
+
+    /** Refresh the boundary class of the section immediately before `date`,
+     * if it's currently rendered — its "next" item just changed kind. */
+    private refreshPrecedingBoundary(date: string): void {
+        const index = timelineIndexOf(this.items, date);
+        if (index <= 0) return;
+        const preceding = this.sections.get(this.items[index - 1].date);
+        if (preceding) this.applyBoundaryClass(preceding);
     }
 
     private renderGap(section: DaySection, date: string): void {
@@ -523,6 +557,7 @@ export class ContinuousJournalView extends ItemView {
             section.item = this.items[index];
             this.renderSection(section);
         }
+        this.refreshPrecedingBoundary(date);
     }
 
     private onFileRenamed(file: TFile, oldPath: string): void {
@@ -549,6 +584,7 @@ export class ContinuousJournalView extends ItemView {
             section.item = this.items[index];
             this.renderSection(section);
         }
+        this.refreshPrecedingBoundary(date);
     }
 
     // ------------------------------------------------------------------ //
