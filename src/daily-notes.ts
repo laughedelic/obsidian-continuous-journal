@@ -6,7 +6,6 @@
  * config.
  */
 import { Notice, TFile, moment } from "obsidian";
-import type { Moment, MomentFormatSpecification } from "moment";
 import {
     appHasDailyNotesPluginLoaded,
     createDailyNote,
@@ -18,11 +17,11 @@ const ISO = "YYYY-MM-DD";
 
 // Obsidian types its moment export as a namespace (`typeof Moment`), which
 // loses the callable signature; the runtime export is the callable moment
-// function, so re-cast it to that shape.
-type MomentFn = (
-    input?: string,
-    format?: MomentFormatSpecification
-) => Moment;
+// function, so re-cast it to that shape. Borrowing the signature from
+// `moment.utc` (a regular named export on that same namespace, so still
+// sourced from "obsidian") avoids importing types straight from the
+// "moment" package, which Obsidian only bundles, not exposes directly.
+type MomentFn = typeof moment.utc;
 const momentFn = moment as unknown as MomentFn;
 
 export function todayISO(): string {

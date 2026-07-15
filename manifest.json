@@ -1,7 +1,7 @@
 {
     "id": "continuous-journal",
     "name": "Continuous Journal",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "minAppVersion": "1.7.2",
     "description": "Browse your daily notes as one continuously scrollable timeline. Skipped days appear as placeholders that create the note in place.",
     "author": "laughedelic",

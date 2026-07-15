@@ -223,25 +223,26 @@
 /* An embedded workspace-leaf must size to its content instead of behaving
    like a full-height pane; adapted from Hover Editor / Daily Notes Editor. */
 
-/* `all: unset` (rather than a piecemeal property reset) is deliberate: an
-   embedded leaf must shed every layout/visual property Obsidian applies to
-   a normal pane (position, inset, background, border, z-index…), and this
-   is the only way to do that without hardcoding — and re-breaking on any
-   Obsidian update to — that property list. */
+/* Undo core Obsidian's `.workspace-leaf` rule (display/flex-direction/
+   position/overflow/isolation, checked against app.css — this selector
+   doesn't sit inside `.workspace-tabs` or similar wrappers that add more,
+   since the leaf is grafted directly into our own slot element) so the
+   leaf sizes to its content instead of behaving like a normal pane. */
 .cj-embed .workspace-leaf {
-    all: unset;
     display: block;
+    position: static;
+    overflow: visible;
+    isolation: auto;
     width: 100%;
 }
 
-/* Obsidian sets `contain: strict` via a selector more specific than a plain
-   `.cj-embed .workspace-leaf`, so it survives `all: unset` above; the
-   doubled class here raises our specificity to clear it without
-   `!important`. Size containment would otherwise collapse an auto-height
-   embedded editor to 0 — `content` keeps layout/paint isolation without
-   sizing. */
-.cj-embed.cj-embed .workspace-leaf {
-    contain: content;
+/* Obsidian's `contain: strict` on that same rule is itself `!important`
+   (the only property there that is), so overriding it needs `!important`
+   too — no amount of extra specificity clears an `!important` rule.
+   `content` keeps layout/paint containment without the size containment
+   that would otherwise collapse an auto-height embedded editor to 0. */
+.cj-embed .workspace-leaf {
+    contain: content !important;
 }
 
 /* The detached split is just a logical shell; its leaf element is lifted
@@ -265,23 +266,33 @@
 
 /* Keep the editor's own horizontal --file-margins padding so content
    aligns exactly as in a normal pane; only the vertical padding goes.
-   Doubled class raises specificity above Obsidian/CM6's own rules, in
-   place of `!important`. */
-.cj-embed.cj-embed .cm-scroller {
-    padding-top: 0;
-    padding-bottom: 0;
+   `!important` stays here (checked against app.css): the padding comes
+   from `.view-content > .markdown-source-view.mod-cm6 > .cm-editor >
+   .cm-scroller { padding: var(--file-margins) }`, five class selectors
+   deep — no plausible specificity bump clears that reliably. */
+.cj-embed .cm-scroller {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
     overflow-y: clip;
 }
 
+/* .cm-content's own core padding rule is unscoped (`.markdown-source-view
+   .cm-content { padding: 0 }`, three class selectors) and not `!important`,
+   so the doubled class here is enough to win on specificity. */
 .cj-embed.cj-embed .cm-content {
     padding-top: 0;
     padding-bottom: var(--size-4-4);
 }
 
-.cj-embed.cj-embed .view-content {
+/* Neither of these has a conflicting core rule reachable from our DOM
+   position (the leaf is grafted outside `.workspace-split`/`.workspace-tabs`,
+   so ancestor-scoped core rules for `.view-content` background and
+   `.embedded-backlinks` min-height don't match) — kept for robustness
+   against future Obsidian versions, without needing `!important`. */
+.cj-embed .view-content {
     background: none;
 }
 
-.cj-embed.cj-embed .embedded-backlinks {
+.cj-embed .embedded-backlinks {
     min-height: unset;
 }
