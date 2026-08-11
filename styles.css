@@ -113,6 +113,22 @@
     opacity: 1;
 }
 
+/* Sticky titles: the current day's title stays pinned to the top of the
+   scroller while its note scrolls, until the next day pushes it out.
+   Prerequisites already in the core: the title is the FIRST in-flow content
+   of its section (separators live on the preceding section's ::after), and
+   the scroller itself has no top padding — both keep the title sticking
+   flush with no see-through strip. */
+.cj-sticky-titles .cj-note .cj-heading {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background-color: var(--background-primary);
+    padding-top: var(--size-4-2);
+    padding-bottom: var(--size-4-2);
+    margin-bottom: var(--size-4-2);
+}
+
 /* ------------------------------------------------------------- gap rows */
 
 .cj-gap {
